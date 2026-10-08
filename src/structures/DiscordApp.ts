@@ -1,7 +1,7 @@
-import { AnySelectMenuInteraction, ButtonInteraction, ChatInputCommandInteraction, Client, ClientEvents, Collection, ContextMenuCommandBuilder, ContextMenuCommandInteraction, ContextMenuCommandType, Interaction, LabelBuilder, ModalSubmitInteraction, MessageFlags, REST, SlashCommandBuilder } from "discord.js";
+import { AutocompleteInteraction, AnySelectMenuInteraction, ButtonInteraction, ChatInputCommandInteraction, Client, ClientEvents, Collection, ContextMenuCommandBuilder, ContextMenuCommandInteraction, ContextMenuCommandType, Interaction, LabelBuilder, ModalSubmitInteraction, MessageFlags, REST, SlashCommandBuilder } from "discord.js";
 import { APIApplicationCommandOption, ApplicationIntegrationType, RESTPostAPIApplicationCommandsJSONBody, Routes } from "discord-api-types/v10";
 import { DiscordModuleEvents,  ModuleOptions } from "./decorators/DiscordModuleDecorator";
-import { COMMAND_DESCRIPTION_KEY, COMMAND_NAME_KEY, COMMAND_PRIVATE_KEY, DICSORD_MODULE_OPTIONS_KEY, INTERNAL_EVENTS_KEY, INTERACTION_TYPE_KEY, COMMAND_OPTIONS_KEY, COMMAND_PRIVATE_GUILD_KEY, INTERACTION_RUN_METHOD_KEY, OPTIONS_PARAMETER_INDEX_KEY, INTERACTION_PARAMETER_INDEX_KEY, COMMAND_SUBCOMMAND_GROUPS_KEY, COMMAND_SUBCOMMANDS_KEY, MODULE_TYPE_KEY, ModuleType, COMMAND_MODULE_COMMANDS_KEY, MESSAGE_COMPONENT_MODULE_COMPONENTS_KEY, BUTTON_OPTIONS_KEY, SELECT_MENU_OPTIONS_KEY, MODAL_OPTIONS_KEY, MODAL_TEXT_INPUT_VALUE_INDEX_KEY, CONTEXT_MENU_TYPE_KEY, INTERACTION_INTEGRATION_TYPES_KEY, MODAL_SELECT_MENU_VALUE_INDEX_KEY, MODAL_FILE_UPLOAD_VALUE_INDEX_KEY, MODAL_COMPONENTS_KEY, EVENT_MODULE_LISTENERS_KEY } from "./decorators/Constants";
+import { AUTOCOMPLETE_METHODS_KEY, COMMAND_DESCRIPTION_KEY, COMMAND_NAME_KEY, COMMAND_PRIVATE_KEY, DICSORD_MODULE_OPTIONS_KEY, INTERNAL_EVENTS_KEY, INTERACTION_TYPE_KEY, COMMAND_OPTIONS_KEY, COMMAND_PRIVATE_GUILD_KEY, INTERACTION_RUN_METHOD_KEY, OPTIONS_PARAMETER_INDEX_KEY, INTERACTION_PARAMETER_INDEX_KEY, COMMAND_SUBCOMMAND_GROUPS_KEY, COMMAND_SUBCOMMANDS_KEY, MODULE_TYPE_KEY, ModuleType, COMMAND_MODULE_COMMANDS_KEY, MESSAGE_COMPONENT_MODULE_COMPONENTS_KEY, BUTTON_OPTIONS_KEY, SELECT_MENU_OPTIONS_KEY, MODAL_OPTIONS_KEY, MODAL_TEXT_INPUT_VALUE_INDEX_KEY, CONTEXT_MENU_TYPE_KEY, INTERACTION_INTEGRATION_TYPES_KEY, MODAL_SELECT_MENU_VALUE_INDEX_KEY, MODAL_FILE_UPLOAD_VALUE_INDEX_KEY, MODAL_COMPONENTS_KEY, EVENT_MODULE_LISTENERS_KEY } from "./decorators/Constants";
 import { InteractionType, SlashCommandOptions } from "./Constants";
 import { ContextMenuOptions, OptionsIndex } from "./decorators/CommandDecorator";
 import { FieldIndex, ModalComponentData, ModalFieldIndex, ModalLabelComponentData, Plugin } from ".";
@@ -179,8 +179,8 @@ export class DiscordApp {
         return JSON.stringify([guild, type, contextType, name]);
     }
 
-    #findCommand(itr: ChatInputCommandInteraction | ContextMenuCommandInteraction): Handler | undefined {
-        const type = itr.isChatInputCommand() ? InteractionType.CHAT_INPUT_COMMAND : InteractionType.CONTEXT_MENU_COMMAND;
+    #findCommand(itr: ChatInputCommandInteraction | ContextMenuCommandInteraction | AutocompleteInteraction): Handler | undefined {
+        const type = itr.isContextMenuCommand() ? InteractionType.CONTEXT_MENU_COMMAND : InteractionType.CHAT_INPUT_COMMAND;
         const contextType = type === InteractionType.CONTEXT_MENU_COMMAND ? itr.commandType : 0;
         const privateHandler = itr.guildId ? this.#commandRegistry.get(this.#commandKey(type, itr.commandName, itr.guildId, contextType)) : undefined;
         return privateHandler ?? this.#commandRegistry.get(this.#commandKey(type, itr.commandName, "global", contextType));
@@ -190,7 +190,7 @@ export class DiscordApp {
         return JSON.stringify([type, customId]);
     }
 
-    #resolveChatHandler(command: Handler, itr: ChatInputCommandInteraction): Handler | undefined {
+    #resolveChatHandler(command: Handler, itr: ChatInputCommandInteraction | AutocompleteInteraction): Handler | undefined {
         const group = itr.options.getSubcommandGroup(false);
         const subcommand = itr.options.getSubcommand(false);
         if (group) {
@@ -208,11 +208,11 @@ export class DiscordApp {
         const args: any[] = fallback ? [itr] : [];
         const interactionIndex = Reflect.getMetadata(INTERACTION_PARAMETER_INDEX_KEY, handler);
         if (typeof interactionIndex === "number") args[interactionIndex] = itr;
-        if (itr.isChatInputCommand()) {
+        if (itr.isChatInputCommand() || itr.isAutocomplete()) {
             const options = (Reflect.getMetadata(OPTIONS_PARAMETER_INDEX_KEY, handler) ?? []) as OptionsIndex[];
             for (const option of options) {
-                const getter = itr.options[option.getMethod] as (name: string) => any;
-                args[option.index] = getter.call(itr.options, option.name);
+                const getter = (itr.options as any)[option.getMethod] as ((name: string) => any) | undefined;
+                args[option.index] = typeof getter === "function" ? getter.call(itr.options, option.name) : itr.options.get(option.name)?.value ?? null;
             }
         } else if (itr.isModalSubmit()) {
             const fields = this.#modalFields(handler);
@@ -259,7 +259,16 @@ export class DiscordApp {
 
     async #autoHandler(itr: Interaction): Promise<void> {
         try {
-            if (itr.isChatInputCommand()) {
+            if (itr.isAutocomplete()) {
+                const command = this.#findCommand(itr);
+                const handler = command && this.#resolveChatHandler(command, itr);
+                const optionName = itr.options.getFocused(true).name;
+                const method = handler && Reflect.getMetadata(AUTOCOMPLETE_METHODS_KEY, handler)?.[optionName];
+                if (!handler || method === undefined) { await itr.respond([]); return; }
+                const instance = new handler(...this.#arguments(handler, itr, true));
+                const choices = await instance[method]();
+                if (!itr.responded) await itr.respond(choices ?? []);
+            } else if (itr.isChatInputCommand()) {
                 const command = this.#findCommand(itr);
                 const handler = command && this.#resolveChatHandler(command, itr);
                 if (handler) await this.#execute(handler, itr);
@@ -278,7 +287,8 @@ export class DiscordApp {
         } catch (error) {
             this.#logError(error);
             try {
-                if (itr.isRepliable() && !itr.replied) {
+                if (itr.isAutocomplete() && !itr.responded) await itr.respond([]);
+                else if (itr.isRepliable() && !itr.replied) {
                     if (itr.deferred) await itr.editReply({ content: "An error occurred while handling this interaction." });
                     else await itr.reply({ content: "An error occurred while handling this interaction.", flags: MessageFlags.Ephemeral });
                 }
@@ -393,6 +403,13 @@ export class DiscordApp {
         for (const option of options) {
             addIndex(option.index);
             if (!definitions.some((definition: any) => definition.name === option.name)) throw new TypeError(handler.name + ": unknown option injection " + option.name);
+        }
+        const autocomplete = Reflect.getMetadata(AUTOCOMPLETE_METHODS_KEY, handler) ?? {};
+        for (const definition of definitions) {
+            if (definition.autocomplete && autocomplete[definition.name] === undefined) throw new TypeError(handler.name + ": missing @Autocomplete for " + definition.name);
+        }
+        for (const [name, autocompleteMethod] of Object.entries(autocomplete)) {
+            if (!definitions.some((definition: any) => definition.name === name && definition.autocomplete) || typeof handler.prototype[autocompleteMethod as string] !== "function") throw new TypeError(handler.name + ": invalid autocomplete handler " + name);
         }
         const fields = this.#modalFields(handler);
         const components = (Reflect.getMetadata(MODAL_COMPONENTS_KEY, handler) ?? []) as ModalComponentData[];

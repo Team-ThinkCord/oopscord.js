@@ -5,6 +5,7 @@ export const COMMAND_MODULE_COMMANDS_KEY = Symbol("commands");
 export const INTERACTION_INTEGRATION_TYPES_KEY = Symbol("integration_types");
 
 export const INTERACTION_RUN_METHOD_KEY = Symbol("run_method");
+export const AUTOCOMPLETE_METHODS_KEY = Symbol("autocomplete_methods");
 export const INTERACTION_PARAMETER_INDEX_KEY = Symbol("interaction_parameter_index");
 export const INTERACTION_TYPE_KEY = Symbol("type");
 

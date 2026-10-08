@@ -1,4 +1,14 @@
-import { INTERACTION_PARAMETER_INDEX_KEY, INTERACTION_RUN_METHOD_KEY } from "./Constants";
+import { AUTOCOMPLETE_METHODS_KEY, INTERACTION_PARAMETER_INDEX_KEY, INTERACTION_RUN_METHOD_KEY } from "./Constants";
+
+/** Registers a method that returns autocomplete choices for the named option. */
+export function Autocomplete(optionName: string): MethodDecorator {
+    return (target, propertyKey) => {
+        const methods = { ...(Reflect.getMetadata(AUTOCOMPLETE_METHODS_KEY, target.constructor) ?? {}) };
+        if (Object.hasOwn(methods, optionName)) throw new TypeError("Duplicate autocomplete handler for " + optionName);
+        methods[optionName] = propertyKey;
+        Reflect.defineMetadata(AUTOCOMPLETE_METHODS_KEY, methods, target.constructor);
+    };
+}
 
 // Method
 export function Run<T>(target: Object, propertyKey: string | symbol, propertyDescriptor: TypedPropertyDescriptor<T>) {
