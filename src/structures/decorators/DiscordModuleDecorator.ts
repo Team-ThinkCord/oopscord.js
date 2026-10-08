@@ -13,6 +13,7 @@ export interface ModuleOptions extends ClientOptions {
         enable: boolean,
         guild: null | string
     };
+    /** Disables optional manager caches while preserving caches required by Discord.js. */
     disableCache?: boolean;
 }
 

@@ -8,6 +8,7 @@ import { FieldIndex, ModalComponentData, ModalFieldIndex, ModalLabelComponentDat
 import { CooldownOptions, InteractionGuard } from "./decorators/ExecutionDecorator";
 import { Util } from "../utils/Util";
 import { compileCustomId, CustomIdRoute, customIdRoutesOverlap } from "../utils/CustomId";
+import { createUncachedFactory } from "../utils/Cache";
 
 /** The logger interface used for logging application events and errors. You can implement this interface to create a custom logger or use the default console logger. */
 export interface Logger {
@@ -476,7 +477,12 @@ export class DiscordApp {
         }
         for (const command of this.#commands) this.#registerCommand(command);
         for (const component of components) this.#registerComponent(component);
-        this.#client = new Client(options);
+        const { token: _token, imports: _imports, commands: _commands, components: _components, listeners: _listeners, test: _test, disableCache, ...clientOptions } = options;
+        if (disableCache) {
+            if (clientOptions.makeCache) throw new TypeError("Use either disableCache or makeCache, not both.");
+            clientOptions.makeCache = createUncachedFactory();
+        }
+        this.#client = new Client(clientOptions);
         this.#module = new this.#moduleFunction(this.#client, this.#appOptions.logger!);
         this.#registerEvents(this.#module, this.#moduleFunction);
         for (const module of eventModules) this.#registerEvents(new module(this.#client, this.#appOptions.logger!), module);
