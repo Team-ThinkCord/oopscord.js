@@ -28,25 +28,13 @@ import { Util } from "../../utils/Util";
  * ```
  */
 export class BaseButton {
-    private static options: ButtonOptions;
-    private static button: ButtonBuilder | null = null;
-
     /** Returns {@link ButtonBuilder} that was created from the button options. */
     static getButton() {
-        if (this.button) return this.button;
-
         const options = Reflect.getMetadata(BUTTON_OPTIONS_KEY, this) as ButtonOptions;
 
         if (!options) throw new TypeError("Failed to get the button.");
 
-        this.options = options;
-
-        const button = create(options);
-
-        this.button = button;
-
-        // Return a copy of the button to prevent accidental mutations to the original button stored in the class.
-        return ButtonBuilder.from(button.toJSON());
+        return create(options);
     }
 
     /**
@@ -55,7 +43,7 @@ export class BaseButton {
      * @param options The options to merge with the default options.
      */
     static override<T extends ButtonOptions>(options: Partial<T>) {
-        const currentOptions = this.options ?? Reflect.getMetadata(BUTTON_OPTIONS_KEY, this) as T;
+        const currentOptions = Reflect.getMetadata(BUTTON_OPTIONS_KEY, this) as T;
 
         if (!currentOptions) throw new TypeError("Failed to get the button options.");
 
@@ -72,6 +60,8 @@ function create(options: ButtonOptions) {
         button
             .setStyle(options.style)
             .setSKUId(options.skuId);
+
+        if (options.disabled !== undefined) button.setDisabled(options.disabled);
 
         return button;
     }

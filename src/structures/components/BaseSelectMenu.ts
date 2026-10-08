@@ -38,25 +38,14 @@ import { Util } from "../../utils/Util";
  * ```
  */
 export class BaseSelectMenu {
-    private static genericSelectMenu: GenericSelectMenu<SelectMenuKind>;
-    private static options: BaseSelectMenuOptions;
-
     /** Returns a new {@link SelectMenuBuilder} that was created from the select menu options. */
     static getSelectMenu() {
-        if (this.genericSelectMenu) return this.genericSelectMenu.copy();
-
         const type = Reflect.getMetadata(SELECT_MENU_TYPE_KEY, this) as SelectMenuKind;
         const options = Reflect.getMetadata(SELECT_MENU_OPTIONS_KEY, this) as BaseSelectMenuOptions;
 
         if (!options) throw new TypeError("Failed to get the select menu.");
 
-        this.genericSelectMenu = new GenericSelectMenu(type);
-
-        this.genericSelectMenu.create(options);
-
-        this.options = options;
-
-        return this.genericSelectMenu.copy();
+        return new GenericSelectMenu(type).create(options);
     }
 
     /**
@@ -66,19 +55,17 @@ export class BaseSelectMenu {
      * @param values The component values to merge with the default components. The `customId` property is used to match the values with the correct components, and the `type` property is used to determine which type of component the value is for.
      */
     static override<K extends SelectMenuKind>(options: Partial<OptionsFromKind<K>> = {}, ...values: { label: string, value: string, description?: string, emoji?: string }[]): BuilderFor<K> {
-        if (!this.genericSelectMenu) {
-            this.getSelectMenu();
-        }
-
-        const currentOptions = (this.options ?? Reflect.getMetadata(SELECT_MENU_OPTIONS_KEY, this)) as OptionsFromKind<K>;
+        const type = Reflect.getMetadata(SELECT_MENU_TYPE_KEY, this) as K;
+        const currentOptions = Reflect.getMetadata(SELECT_MENU_OPTIONS_KEY, this) as OptionsFromKind<K>;
+        const selectMenu = new GenericSelectMenu(type);
 
         if (!currentOptions) throw new TypeError("Failed to get the select menu options.");
 
-        if (values.length > 0 && !this.genericSelectMenu.isStringSelect()) throw new TypeError("Values can only be overridden for StringSelectMenu.");
+        if (values.length > 0 && !selectMenu.isStringSelect()) throw new TypeError("Values can only be overridden for StringSelectMenu.");
 
         const newOptions = values.length > 0 ? Util.mergeDefault(currentOptions, { ...options, options: values }) : Util.mergeDefault(currentOptions, options);
 
-        return this.genericSelectMenu.create(newOptions) as BuilderFor<K>;
+        return selectMenu.create(newOptions) as BuilderFor<K>;
     }
 }
 
@@ -130,12 +117,14 @@ class GenericSelectMenu<K extends SelectMenuKind> {
             menu.setDefaultUsers(options.defaultUsers ?? []);
         } else if (this.isRoleSelect() && "defaultRoles" in options) {
             menu.setDefaultRoles(options.defaultRoles ?? []);
-        } else if (this.isChannelSelect() && "channelTypes" in options) {
-            menu.setChannelTypes(options.channelTypes ?? [])
-                .setDefaultChannels(options.defaultChannels ?? []);
-        } else if (this.isMentionableSelect() && "defaultUsers" in options && "defaultRoles" in options) {
-            menu.addDefaultUsers(options.defaultUsers ?? [])
-                .addDefaultRoles(options.defaultRoles ?? []);
+        } else if (this.isChannelSelect()) {
+            const channelOptions = options as ChannelSelectMenuOptions;
+            if (channelOptions.channelTypes) menu.setChannelTypes(channelOptions.channelTypes);
+            menu.setDefaultChannels(channelOptions.defaultChannels ?? []);
+        } else if (this.isMentionableSelect()) {
+            const mentionableOptions = options as MentionableSelectMenuOptions;
+            menu.addDefaultUsers(mentionableOptions.defaultUsers ?? [])
+                .addDefaultRoles(mentionableOptions.defaultRoles ?? []);
         }
 
         menu.setCustomId(options.customId);

@@ -69,7 +69,7 @@ export function MessageComponentModule(options: MessageComponentModuleOptions) {
     }
 }
 
-export function Button(options: InteractionButtonOptions | LinkButtonOptions) {
+export function Button(options: ButtonOptions) {
     return function<T extends Function>(constructor: T) {
         Reflect.defineMetadata(INTERACTION_TYPE_KEY, InteractionType.BUTTON, constructor);
         Reflect.defineMetadata(BUTTON_OPTIONS_KEY, options, constructor);
