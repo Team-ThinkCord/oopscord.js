@@ -52,7 +52,7 @@ export function EventModule(options: EventModuleOptions): ClassDecorator {
  */
 export function EventHandler(eventName: keyof ClientEvents): MethodDecorator {
     return function<T>(target: Object, propertyKey: string | symbol, propertyDescriptor: TypedPropertyDescriptor<T>) {
-        const events: DiscordModuleEvents[] = Reflect.getMetadata(INTERNAL_EVENTS_KEY, target.constructor) ?? [];
+        const events: DiscordModuleEvents[] = [...(Reflect.getMetadata(INTERNAL_EVENTS_KEY, target.constructor) ?? [])];
 
         events.push({ eventName, methodName: propertyKey as string });
 

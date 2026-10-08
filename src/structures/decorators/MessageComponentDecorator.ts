@@ -125,7 +125,7 @@ export function Modal(options: ModalOptions) {
 
 export function ModalLabel(options: ModalLabelOptions) {
     return function<T extends Function>(constructor: T) {
-        const components = Reflect.getMetadata(MODAL_COMPONENTS_KEY, constructor) as ModalComponentData[] ?? [];
+        const components = [...(Reflect.getMetadata(MODAL_COMPONENTS_KEY, constructor) as ModalComponentData[] ?? [])];
 
         const label = new LabelBuilder();
 
@@ -277,7 +277,7 @@ export function ModalLabel(options: ModalLabelOptions) {
 
 export function ModalTextDisplay(options: ModalTextDisplay) {
     return function<T extends Function>(constructor: T) {
-        const components = Reflect.getMetadata(MODAL_COMPONENTS_KEY, constructor) as ModalComponentData[] ?? [];
+        const components = [...(Reflect.getMetadata(MODAL_COMPONENTS_KEY, constructor) as ModalComponentData[] ?? [])];
 
         const textDisplay = new TextDisplayBuilder()
             .setContent(options.content);
@@ -290,7 +290,7 @@ export function ModalTextDisplay(options: ModalTextDisplay) {
 
 export function TextInputFieldInjection(customId: string) {
     return function (target: Object, _propertyKey: string | symbol | undefined, parameterIndex: number) {
-        const fields = Reflect.getMetadata(MODAL_TEXT_INPUT_VALUE_INDEX_KEY, target) as ModalFieldIndex[] ?? [];
+        const fields = [...(Reflect.getMetadata(MODAL_TEXT_INPUT_VALUE_INDEX_KEY, target) as ModalFieldIndex[] ?? [])];
 
         fields.push({ index: parameterIndex, customId, type: "text_input" });
 
@@ -300,7 +300,7 @@ export function TextInputFieldInjection(customId: string) {
 
 export function SelectMenuFieldInjection(customId: string) {
     return function (target: Object, _propertyKey: string | symbol | undefined, parameterIndex: number) {
-        const fields = Reflect.getMetadata(MODAL_SELECT_MENU_VALUE_INDEX_KEY, target) as ModalFieldIndex[] ?? [];
+        const fields = [...(Reflect.getMetadata(MODAL_SELECT_MENU_VALUE_INDEX_KEY, target) as ModalFieldIndex[] ?? [])];
 
         fields.push({ index: parameterIndex, customId, type: "select_menu" });
 
@@ -310,7 +310,7 @@ export function SelectMenuFieldInjection(customId: string) {
 
 export function FileUploadFieldInjection(customId: string) {
     return function (target: Object, _propertyKey: string | symbol | undefined, parameterIndex: number) {
-        const fields = Reflect.getMetadata(MODAL_FILE_UPLOAD_VALUE_INDEX_KEY, target) as ModalFieldIndex[] ?? [];
+        const fields = [...(Reflect.getMetadata(MODAL_FILE_UPLOAD_VALUE_INDEX_KEY, target) as ModalFieldIndex[] ?? [])];
 
         fields.push({ index: parameterIndex, customId, type: "file_upload" });
 
@@ -320,7 +320,7 @@ export function FileUploadFieldInjection(customId: string) {
 
 export function RadioGroupFieldInjection(customId: string) {
     return function (target: Object, _propertyKey: string | symbol | undefined, parameterIndex: number) {
-        const fields = Reflect.getMetadata(MODAL_SELECT_MENU_VALUE_INDEX_KEY, target) as ModalFieldIndex[] ?? [];
+        const fields = [...(Reflect.getMetadata(MODAL_SELECT_MENU_VALUE_INDEX_KEY, target) as ModalFieldIndex[] ?? [])];
 
         fields.push({ index: parameterIndex, customId, type: "radio_group" });
 
@@ -330,7 +330,7 @@ export function RadioGroupFieldInjection(customId: string) {
 
 export function CheckboxFieldInjection(customId: string) {
     return function (target: Object, _propertyKey: string | symbol | undefined, parameterIndex: number) {
-        const fields = Reflect.getMetadata(MODAL_SELECT_MENU_VALUE_INDEX_KEY, target) as ModalFieldIndex[] ?? [];
+        const fields = [...(Reflect.getMetadata(MODAL_SELECT_MENU_VALUE_INDEX_KEY, target) as ModalFieldIndex[] ?? [])];
 
         fields.push({ index: parameterIndex, customId, type: "checkbox" });
 
@@ -340,7 +340,7 @@ export function CheckboxFieldInjection(customId: string) {
 
 export function CheckboxGroupFieldInjection(customId: string) {
     return function (target: Object, _propertyKey: string | symbol | undefined, parameterIndex: number) {
-        const fields = Reflect.getMetadata(MODAL_SELECT_MENU_VALUE_INDEX_KEY, target) as ModalFieldIndex[] ?? [];
+        const fields = [...(Reflect.getMetadata(MODAL_SELECT_MENU_VALUE_INDEX_KEY, target) as ModalFieldIndex[] ?? [])];
 
         fields.push({ index: parameterIndex, customId, type: "checkbox_group" });
 

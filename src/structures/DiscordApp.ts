@@ -454,7 +454,7 @@ export class DiscordApp {
      */
     #init() {
         const options = Reflect.getMetadata(DICSORD_MODULE_OPTIONS_KEY, this.#moduleFunction) as ModuleOptions;
-        const internalEvents = Reflect.getMetadata(INTERNAL_EVENTS_KEY, this.#moduleFunction) as DiscordModuleEvents[];
+        const internalEvents = (Reflect.getMetadata(INTERNAL_EVENTS_KEY, this.#moduleFunction) ?? []) as DiscordModuleEvents[];
         // const externalEvents = Reflect.getMetadata(DISCORD_MODULE_EXTERNAL_EVENTS_KEY, this.#moduleFunction) as ExternalModuleEvents[];
 
         this.#client = new Client(options);
@@ -495,8 +495,9 @@ export class DiscordApp {
                 case ModuleType.EVENT:
                     const moduleEvents = (Reflect.getMetadata(INTERNAL_EVENTS_KEY, module) ?? []) as DiscordModuleEvents[];
 
+                    const moduleInstance = new module(this.#client, this.#appOptions.logger!) as { [key: string]: any };
+
                     moduleEvents.forEach(e => {
-                        const moduleInstance = new module(this.#client, this.#appOptions.logger!) as { [key: string]: any };
 
                         this.#client.on(e.eventName, (...args: any[]) => moduleInstance[e.methodName as keyof typeof moduleInstance](...args));
                     });

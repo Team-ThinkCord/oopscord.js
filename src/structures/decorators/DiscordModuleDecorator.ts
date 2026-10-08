@@ -1,5 +1,6 @@
 import { ClientEvents, ClientOptions } from "discord.js";
 import { DICSORD_MODULE_OPTIONS_KEY, INTERNAL_EVENTS_KEY, MODULE_TYPE_KEY } from "./Constants";
+import { Util } from "../../utils/Util";
 import { Listener } from "../components/Listener";
 
 export interface ModuleOptions extends ClientOptions {
@@ -53,7 +54,7 @@ export interface DiscordModuleEvents {
  */
 export function DiscordModule(option1: ModuleOptions) {
     return function<TFunction extends Function>(constructor: TFunction) {
-        const options = mergeDefault(defaultModuleOptions, option1);
+        const options = Util.mergeDefault(defaultModuleOptions, option1);
 
         options.imports.forEach(module => {
             if (typeof Reflect.getMetadata(MODULE_TYPE_KEY, module) != "number") throw new TypeError(`${module.name} is not a module.`);
@@ -73,15 +74,3 @@ export function DiscordModule(option1: ModuleOptions) {
 //     }
 // }
 
-function mergeDefault<T extends { [key: string | symbol]: any }>(def: T, given: T) {
-    if (!given) return def;
-    for (const key in def) {
-        if (!Object.hasOwn(given, key) || given[key] === undefined) {
-            given[key] = def[key];
-        } else if (given[key] === Object(given[key])) {
-            given[key] = mergeDefault(def[key], given[key]);
-        }
-    }
-
-    return given;
-}

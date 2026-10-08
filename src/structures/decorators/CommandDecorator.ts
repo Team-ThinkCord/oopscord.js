@@ -54,12 +54,12 @@ export function Private(guild: string) {
 // Options
 export function AddSubcommand(subcommand: Function) {
     return function <T extends Function>(constructor: T) {
-        const options: ToAPIApplicationCommandOptions[] = Reflect.getMetadata(COMMAND_OPTIONS_KEY, constructor) || [];
-        const subcommands: Function[] = Reflect.getMetadata(COMMAND_SUBCOMMANDS_KEY, constructor) || [];
+        const options: ToAPIApplicationCommandOptions[] = [...(Reflect.getMetadata(COMMAND_OPTIONS_KEY, constructor) || [])];
+        const subcommands: Function[] = [...(Reflect.getMetadata(COMMAND_SUBCOMMANDS_KEY, constructor) || [])];
 
         const name: string = Reflect.getMetadata(COMMAND_NAME_KEY, subcommand);
         const description: string = Reflect.getMetadata(COMMAND_DESCRIPTION_KEY, subcommand);
-        const options1: ToAPIApplicationCommandOptions[] = Reflect.getMetadata(COMMAND_OPTIONS_KEY, subcommand) ?? [];
+        const options1: ToAPIApplicationCommandOptions[] = [...(Reflect.getMetadata(COMMAND_OPTIONS_KEY, subcommand) ?? [])];
 
         const data = new SlashCommandSubcommandBuilder()
             .setName(name)
@@ -77,13 +77,13 @@ export function AddSubcommand(subcommand: Function) {
 
 export function AddSubcommandGroup(option: BaseOptions, ...subcommands: Function[]) {
     return function <T extends Function>(constructor: T) {
-        const options: ToAPIApplicationCommandOptions[] = Reflect.getMetadata(COMMAND_OPTIONS_KEY, constructor) || [];
-        const subcommandGroups: { [groupName: string]: Function[] } = Reflect.getMetadata(COMMAND_SUBCOMMAND_GROUPS_KEY, constructor) || {};
+        const options: ToAPIApplicationCommandOptions[] = [...(Reflect.getMetadata(COMMAND_OPTIONS_KEY, constructor) || [])];
+        const subcommandGroups: { [groupName: string]: Function[] } = Object.fromEntries(Object.entries(Reflect.getMetadata(COMMAND_SUBCOMMAND_GROUPS_KEY, constructor) ?? {}).map(([name, commands]) => [name, [...commands as Function[]]]));
 
         const subcommands1 = subcommands.map(subcommand => {
             const name: string = Reflect.getMetadata(COMMAND_NAME_KEY, subcommand);
             const description: string = Reflect.getMetadata(COMMAND_DESCRIPTION_KEY, subcommand);
-            const options1: ToAPIApplicationCommandOptions[] = Reflect.getMetadata(COMMAND_OPTIONS_KEY, subcommand) ?? [];
+            const options1: ToAPIApplicationCommandOptions[] = [...(Reflect.getMetadata(COMMAND_OPTIONS_KEY, subcommand) ?? [])];
 
             const data = new SlashCommandSubcommandBuilder()
                 .setName(name)
@@ -112,7 +112,7 @@ export function AddSubcommandGroup(option: BaseOptions, ...subcommands: Function
 
 export function StringOption(option: StringOptions): ClassDecorator {
     return function <T extends Function>(constructor: T) {
-        const options: SlashCommandOptions[] = Reflect.getMetadata(COMMAND_OPTIONS_KEY, constructor) || [];
+        const options: SlashCommandOptions[] = [...(Reflect.getMetadata(COMMAND_OPTIONS_KEY, constructor) || [])];
 
         options.push(
             new SlashCommandStringOption()
@@ -130,7 +130,7 @@ export function StringOption(option: StringOptions): ClassDecorator {
 
 export function StringOptionWithChoices(option: OptionWithChoices<string>): ClassDecorator {
     return function <T extends Function>(constructor: T) {
-        const options: SlashCommandOptions[] = Reflect.getMetadata(COMMAND_OPTIONS_KEY, constructor) || [];
+        const options: SlashCommandOptions[] = [...(Reflect.getMetadata(COMMAND_OPTIONS_KEY, constructor) || [])];
 
         options.push(
             new SlashCommandStringOption()
@@ -147,7 +147,7 @@ export function StringOptionWithChoices(option: OptionWithChoices<string>): Clas
 
 export function IntegerOption(option: NumericOptions): ClassDecorator {
     return function <T extends Function>(constructor: T) {
-        const options: SlashCommandOptions[] = Reflect.getMetadata(COMMAND_OPTIONS_KEY, constructor) || [];
+        const options: SlashCommandOptions[] = [...(Reflect.getMetadata(COMMAND_OPTIONS_KEY, constructor) || [])];
 
         options.push(
             new SlashCommandIntegerOption()
@@ -165,7 +165,7 @@ export function IntegerOption(option: NumericOptions): ClassDecorator {
 
 export function IntegerOptionWithChoices(option: OptionWithChoices<number>): ClassDecorator {
     return function <T extends Function>(constructor: T) {
-        const options: SlashCommandOptions[] = Reflect.getMetadata(COMMAND_OPTIONS_KEY, constructor) || [];
+        const options: SlashCommandOptions[] = [...(Reflect.getMetadata(COMMAND_OPTIONS_KEY, constructor) || [])];
 
         options.push(
             new SlashCommandIntegerOption()
@@ -181,7 +181,7 @@ export function IntegerOptionWithChoices(option: OptionWithChoices<number>): Cla
 
 export function NumberOption(option: NumericOptions): ClassDecorator {
     return function <T extends Function>(constructor: T) {
-        const options: SlashCommandOptions[] = Reflect.getMetadata(COMMAND_OPTIONS_KEY, constructor) || [];
+        const options: SlashCommandOptions[] = [...(Reflect.getMetadata(COMMAND_OPTIONS_KEY, constructor) || [])];
 
         options.push(
             new SlashCommandNumberOption()
@@ -199,7 +199,7 @@ export function NumberOption(option: NumericOptions): ClassDecorator {
 
 export function NumberOptionWithChoices(option: OptionWithChoices<number>): ClassDecorator {
     return function <T extends Function>(constructor: T) {
-        const options: SlashCommandOptions[] = Reflect.getMetadata(COMMAND_OPTIONS_KEY, constructor) || [];
+        const options: SlashCommandOptions[] = [...(Reflect.getMetadata(COMMAND_OPTIONS_KEY, constructor) || [])];
 
         options.push(
             new SlashCommandNumberOption()
@@ -215,7 +215,7 @@ export function NumberOptionWithChoices(option: OptionWithChoices<number>): Clas
 
 export function BooleanOption(option: BaseOptions) {
     return function <T extends Function>(constructor: T) {
-        const options: SlashCommandOptions[] = Reflect.getMetadata(COMMAND_OPTIONS_KEY, constructor) || [];
+        const options: SlashCommandOptions[] = [...(Reflect.getMetadata(COMMAND_OPTIONS_KEY, constructor) || [])];
 
         options.push(
             new SlashCommandBooleanOption()
@@ -230,7 +230,7 @@ export function BooleanOption(option: BaseOptions) {
 
 export function UserOption(option: BaseOptions) {
     return function <T extends Function>(constructor: T) {
-        const options: SlashCommandOptions[] = Reflect.getMetadata(COMMAND_OPTIONS_KEY, constructor) || [];
+        const options: SlashCommandOptions[] = [...(Reflect.getMetadata(COMMAND_OPTIONS_KEY, constructor) || [])];
 
         options.push(
             new SlashCommandUserOption()
@@ -245,7 +245,7 @@ export function UserOption(option: BaseOptions) {
 
 export function ChannelOption(option: ChannelOptions) {
     return function <T extends Function>(constructor: T) {
-        const options: SlashCommandOptions[] = Reflect.getMetadata(COMMAND_OPTIONS_KEY, constructor) || [];
+        const options: SlashCommandOptions[] = [...(Reflect.getMetadata(COMMAND_OPTIONS_KEY, constructor) || [])];
 
         options.push(
             new SlashCommandChannelOption()
@@ -271,7 +271,7 @@ export function ChannelOption(option: ChannelOptions) {
 
 export function RoleOption(option: BaseOptions) {
     return function <T extends Function>(constructor: T) {
-        const options: SlashCommandOptions[] = Reflect.getMetadata(COMMAND_OPTIONS_KEY, constructor) || [];
+        const options: SlashCommandOptions[] = [...(Reflect.getMetadata(COMMAND_OPTIONS_KEY, constructor) || [])];
 
         options.push(
             new SlashCommandRoleOption()
@@ -286,7 +286,7 @@ export function RoleOption(option: BaseOptions) {
 
 export function MentionableOption(option: BaseOptions) {
     return function <T extends Function>(constructor: T) {
-        const options: SlashCommandOptions[] = Reflect.getMetadata(COMMAND_OPTIONS_KEY, constructor) || [];
+        const options: SlashCommandOptions[] = [...(Reflect.getMetadata(COMMAND_OPTIONS_KEY, constructor) || [])];
 
         options.push(
             new SlashCommandMentionableOption()
@@ -301,7 +301,7 @@ export function MentionableOption(option: BaseOptions) {
 
 export function AttachmentOption(option: BaseOptions) {
     return function <T extends Function>(constructor: T) {
-        const options: SlashCommandOptions[] = Reflect.getMetadata(COMMAND_OPTIONS_KEY, constructor) || [];
+        const options: SlashCommandOptions[] = [...(Reflect.getMetadata(COMMAND_OPTIONS_KEY, constructor) || [])];
 
         options.push(
             new SlashCommandAttachmentOption()
@@ -319,7 +319,7 @@ export function AttachmentOption(option: BaseOptions) {
 export function StringOptionInjection(name: string) {
     return function (target: Object, _propertyKey: string | symbol | undefined, parameterIndex: number) {
         const constructor = target;
-        const optionsIndexArray: OptionsIndex[] = Reflect.getMetadata(OPTIONS_PARAMETER_INDEX_KEY, constructor) || [];
+        const optionsIndexArray: OptionsIndex[] = [...(Reflect.getMetadata(OPTIONS_PARAMETER_INDEX_KEY, constructor) || [])];
 
         optionsIndexArray.push({ name, getMethod: "getString", index: parameterIndex });
 
@@ -330,7 +330,7 @@ export function StringOptionInjection(name: string) {
 export function IntegerOptionInjection(name: string) {
     return function (target: Object, _propertyKey: string | symbol | undefined, parameterIndex: number) {
         const constructor = target;
-        const optionsIndexArray: OptionsIndex[] = Reflect.getMetadata(OPTIONS_PARAMETER_INDEX_KEY, constructor) || [];
+        const optionsIndexArray: OptionsIndex[] = [...(Reflect.getMetadata(OPTIONS_PARAMETER_INDEX_KEY, constructor) || [])];
 
         optionsIndexArray.push({ name, getMethod: "getInteger", index: parameterIndex });
 
@@ -341,7 +341,7 @@ export function IntegerOptionInjection(name: string) {
 export function NumberOptionInjection(name: string) {
     return function (target: Object, _propertyKey: string | symbol | undefined, parameterIndex: number) {
         const constructor = target;
-        const optionsIndexArray: OptionsIndex[] = Reflect.getMetadata(OPTIONS_PARAMETER_INDEX_KEY, constructor) || [];
+        const optionsIndexArray: OptionsIndex[] = [...(Reflect.getMetadata(OPTIONS_PARAMETER_INDEX_KEY, constructor) || [])];
 
         optionsIndexArray.push({ name, getMethod: "getNumber", index: parameterIndex });
 
@@ -352,7 +352,7 @@ export function NumberOptionInjection(name: string) {
 export function BooleanOptionInjection(name: string) {
     return function (target: Object, _propertyKey: string | symbol | undefined, parameterIndex: number) {
         const constructor = target;
-        const optionsIndexArray: OptionsIndex[] = Reflect.getMetadata(OPTIONS_PARAMETER_INDEX_KEY, constructor) || [];
+        const optionsIndexArray: OptionsIndex[] = [...(Reflect.getMetadata(OPTIONS_PARAMETER_INDEX_KEY, constructor) || [])];
 
         optionsIndexArray.push({ name, getMethod: "getBoolean", index: parameterIndex });
 
@@ -363,7 +363,7 @@ export function BooleanOptionInjection(name: string) {
 export function UserOptionInjection(name: string) {
     return function (target: Object, _propertyKey: string | symbol | undefined, parameterIndex: number) {
         const constructor = target;
-        const optionsIndexArray: OptionsIndex[] = Reflect.getMetadata(OPTIONS_PARAMETER_INDEX_KEY, constructor) || [];
+        const optionsIndexArray: OptionsIndex[] = [...(Reflect.getMetadata(OPTIONS_PARAMETER_INDEX_KEY, constructor) || [])];
 
         optionsIndexArray.push({ name, getMethod: "getUser", index: parameterIndex });
 
@@ -374,7 +374,7 @@ export function UserOptionInjection(name: string) {
 export function ChannelOptionInjection(name: string) {
     return function (target: Object, _propertyKey: string | symbol | undefined, parameterIndex: number) {
         const constructor = target;
-        const optionsIndexArray: OptionsIndex[] = Reflect.getMetadata(OPTIONS_PARAMETER_INDEX_KEY, constructor) || [];
+        const optionsIndexArray: OptionsIndex[] = [...(Reflect.getMetadata(OPTIONS_PARAMETER_INDEX_KEY, constructor) || [])];
 
         optionsIndexArray.push({ name, getMethod: "getChannel", index: parameterIndex });
 
@@ -385,7 +385,7 @@ export function ChannelOptionInjection(name: string) {
 export function RoleOptionInjection(name: string) {
     return function (target: Object, _propertyKey: string | symbol | undefined, parameterIndex: number) {
         const constructor = target;
-        const optionsIndexArray: OptionsIndex[] = Reflect.getMetadata(OPTIONS_PARAMETER_INDEX_KEY, constructor) || [];
+        const optionsIndexArray: OptionsIndex[] = [...(Reflect.getMetadata(OPTIONS_PARAMETER_INDEX_KEY, constructor) || [])];
 
         optionsIndexArray.push({ name, getMethod: "getRole", index: parameterIndex });
 
@@ -396,7 +396,7 @@ export function RoleOptionInjection(name: string) {
 export function MentionableOptionInjection(name: string) {
     return function (target: Object, _propertyKey: string | symbol | undefined, parameterIndex: number) {
         const constructor = target;
-        const optionsIndexArray: OptionsIndex[] = Reflect.getMetadata(OPTIONS_PARAMETER_INDEX_KEY, constructor) || [];
+        const optionsIndexArray: OptionsIndex[] = [...(Reflect.getMetadata(OPTIONS_PARAMETER_INDEX_KEY, constructor) || [])];
 
         optionsIndexArray.push({ name, getMethod: "getMentionable", index: parameterIndex });
 
@@ -407,7 +407,7 @@ export function MentionableOptionInjection(name: string) {
 export function AttachmentOptionInjection(name: string) {
     return function (target: Object, _propertyKey: string | symbol | undefined, parameterIndex: number) {
         const constructor = target;
-        const optionsIndexArray: OptionsIndex[] = Reflect.getMetadata(OPTIONS_PARAMETER_INDEX_KEY, constructor) || [];
+        const optionsIndexArray: OptionsIndex[] = [...(Reflect.getMetadata(OPTIONS_PARAMETER_INDEX_KEY, constructor) || [])];
 
         optionsIndexArray.push({ name, getMethod: "getAttachment", index: parameterIndex });
 
