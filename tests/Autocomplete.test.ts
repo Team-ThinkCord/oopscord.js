@@ -1,7 +1,6 @@
-import { CommandInteractionOptionResolver } from "discord.js";
 import { describe, expect, it, vi } from "vitest";
 import { Autocomplete, Command, Interaction, Run, StringOption } from "../src";
-import { createApp, interaction } from "./helpers";
+import { createApp, interaction, resolveOptions } from "./helpers";
 
 describe("autocomplete", () => {
     it("awaits choices from the option handler and injects the interaction", async () => {
@@ -17,7 +16,7 @@ describe("autocomplete", () => {
         Autocomplete("query")(Example.prototype, "complete", Object.getOwnPropertyDescriptor(Example.prototype, "complete")!);
         const { client } = createApp([Example]);
         const respond = vi.fn().mockResolvedValue(undefined);
-        client.emit("interactionCreate", interaction("autocomplete", { commandName: "search", options: new CommandInteractionOptionResolver(client, [{ name: "query", type: 3, value: "hello", focused: true }]), respond }));
+        client.emit("interactionCreate", interaction("autocomplete", { commandName: "search", options: resolveOptions(client, [{ name: "query", type: 3, value: "hello", focused: true }]), respond }));
         await vi.waitFor(() => expect(respond).toHaveBeenCalledWith([{ name: "hello", value: "chosen" }]));
     });
 
@@ -29,7 +28,7 @@ describe("autocomplete", () => {
         Autocomplete("query")(Example.prototype, "complete", Object.getOwnPropertyDescriptor(Example.prototype, "complete")!);
         const { client, logger } = createApp([Example]);
         const respond = vi.fn().mockResolvedValue(undefined);
-        client.emit("interactionCreate", interaction("autocomplete", { commandName: "search", options: new CommandInteractionOptionResolver(client, [{ name: "query", type: 3, value: "hello", focused: true }]), respond }));
+        client.emit("interactionCreate", interaction("autocomplete", { commandName: "search", options: resolveOptions(client, [{ name: "query", type: 3, value: "hello", focused: true }]), respond }));
         await vi.waitFor(() => expect(respond).toHaveBeenCalledWith([]));
         expect(logger.error).toHaveBeenCalledWith(expect.stringContaining("completion failed"));
     });

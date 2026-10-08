@@ -9,7 +9,7 @@ describe("component templates", () => {
         Button({ customId: "example", label: "Original", style: ButtonStyle.Primary })(Example);
         Example.getButton().setLabel("First");
         Example.getButton().setLabel("Second");
-        expect(Example.getButton().toJSON().label).toBe("Original");
+        expect(Example.getButton().toJSON()).toMatchObject({ label: "Original" });
     });
 
     it("does not reuse a parent class's template", () => {
@@ -18,7 +18,7 @@ describe("component templates", () => {
         Parent.getButton();
         class Child extends Parent {}
         Button({ customId: "child", label: "Child", style: ButtonStyle.Primary })(Child);
-        expect(Child.getButton().toJSON().label).toBe("Child");
+        expect(Child.getButton().toJSON()).toMatchObject({ label: "Child" });
     });
 
     it("replaces select choices without changing defaults", () => {
@@ -33,13 +33,13 @@ describe("component templates", () => {
     it("applies channel defaults independently of channel restrictions", () => {
         class Example extends BaseSelectMenu {}
         ChannelSelectMenu({ customId: "channel", defaultChannels: ["123456789012345678"] })(Example);
-        expect(Example.getSelectMenu().toJSON().default_values).toEqual([{ id: "123456789012345678", type: "channel" }]);
+        expect(Example.getSelectMenu().toJSON()).toMatchObject({ default_values: [{ id: "123456789012345678", type: "channel" }] });
     });
 
     it("applies mentionable defaults when only users are supplied", () => {
         class Example extends BaseSelectMenu {}
         MentionableSelectMenu({ customId: "mentionable", defaultUsers: ["123456789012345678"] })(Example);
-        expect(Example.getSelectMenu().toJSON().default_values).toEqual([{ id: "123456789012345678", type: "user" }]);
+        expect(Example.getSelectMenu().toJSON()).toMatchObject({ default_values: [{ id: "123456789012345678", type: "user" }] });
     });
 
     it("clones plain data, replaces arrays, and preserves class instances", () => {

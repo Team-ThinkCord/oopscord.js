@@ -1,7 +1,7 @@
-import { ApplicationCommandType, ButtonStyle, CommandInteractionOptionResolver, TextInputStyle } from "discord.js";
+import { ApplicationCommandType, ButtonStyle, TextInputStyle } from "discord.js";
 import { describe, expect, it, vi } from "vitest";
 import { AddSubcommand, Button, Command, ContextMenu, Interaction, Modal, ModalLabel, Private, Run, StringOption, StringOptionInjection, Subcommand, TextInputFieldInjection } from "../src";
-import { createApp, interaction } from "./helpers";
+import { createApp, interaction, resolveOptions } from "./helpers";
 
 function run(constructor: any) {
     Run(constructor.prototype, "run", Object.getOwnPropertyDescriptor(constructor.prototype, "run")!);
@@ -34,7 +34,7 @@ describe("interaction routing", () => {
         Private("guild-a")(PrivateCommand);
         const { client } = createApp([PrivateCommand, GlobalCommand]);
         for (const guildId of ["guild-b", "guild-a", null]) {
-            await dispatch(client, interaction("chat", { commandName: "same", guildId, options: new CommandInteractionOptionResolver(client, []) }));
+            await dispatch(client, interaction("chat", { commandName: "same", guildId, options: resolveOptions(client, []) }));
         }
         expect(seen).toEqual(["global", "private", "global"]);
     });
@@ -46,7 +46,7 @@ describe("interaction routing", () => {
         StringOption({ name: "value", description: "Value" })(Example);
         StringOptionInjection("value")(Example, undefined, 1);
         const { client } = createApp([Example]);
-        await dispatch(client, interaction("chat", { commandName: "inject", options: new CommandInteractionOptionResolver(client, [{ name: "value", type: 3, value: "OK" }]) }));
+        await dispatch(client, interaction("chat", { commandName: "inject", options: resolveOptions(client, [{ name: "value", type: 3, value: "OK" }]) }));
         expect(received).toBe("OK");
     });
 
@@ -58,7 +58,7 @@ describe("interaction routing", () => {
         Command({ name: "parent", description: "Parent" })(Parent);
         AddSubcommand(Child)(Parent);
         const { client } = createApp([Parent]);
-        await dispatch(client, interaction("chat", { commandName: "parent", options: new CommandInteractionOptionResolver(client, [{ name: "child", type: 1, options: [] }]) }));
+        await dispatch(client, interaction("chat", { commandName: "parent", options: resolveOptions(client, [{ name: "child", type: 1, options: [] }]) }));
         expect(called).toHaveBeenCalledOnce();
     });
 
