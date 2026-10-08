@@ -1,12 +1,12 @@
 import { AutocompleteInteraction, AnySelectMenuInteraction, ButtonInteraction, ChatInputCommandInteraction, Client, ClientEvents, Collection, ContextMenuCommandBuilder, ContextMenuCommandInteraction, ContextMenuCommandType, Interaction, LabelBuilder, ModalSubmitInteraction, MessageFlags, REST, SlashCommandBuilder } from "discord.js";
 import { APIApplicationCommandOption, ApplicationIntegrationType, RESTPostAPIApplicationCommandsJSONBody, Routes } from "discord-api-types/v10";
 import { DiscordModuleEvents,  ModuleOptions } from "./decorators/DiscordModuleDecorator";
-import { AUTOCOMPLETE_METHODS_KEY, COMMAND_DESCRIPTION_KEY, COMMAND_NAME_KEY, COMMAND_PRIVATE_KEY, DICSORD_MODULE_OPTIONS_KEY, INTERNAL_EVENTS_KEY, INTERACTION_TYPE_KEY, COMMAND_OPTIONS_KEY, COMMAND_PRIVATE_GUILD_KEY, INTERACTION_RUN_METHOD_KEY, OPTIONS_PARAMETER_INDEX_KEY, INTERACTION_PARAMETER_INDEX_KEY, COMMAND_SUBCOMMAND_GROUPS_KEY, COMMAND_SUBCOMMANDS_KEY, MODULE_TYPE_KEY, ModuleType, COMMAND_MODULE_COMMANDS_KEY, MESSAGE_COMPONENT_MODULE_COMPONENTS_KEY, BUTTON_OPTIONS_KEY, SELECT_MENU_OPTIONS_KEY, MODAL_OPTIONS_KEY, MODAL_TEXT_INPUT_VALUE_INDEX_KEY, CONTEXT_MENU_TYPE_KEY, INTERACTION_INTEGRATION_TYPES_KEY, MODAL_SELECT_MENU_VALUE_INDEX_KEY, MODAL_FILE_UPLOAD_VALUE_INDEX_KEY, MODAL_COMPONENTS_KEY, EVENT_MODULE_LISTENERS_KEY } from "./decorators/Constants";
+import { AUTOCOMPLETE_METHODS_KEY, CUSTOM_ID_PATTERN_KEY, CUSTOM_ID_PARAMETER_INDEX_KEY, COMMAND_DESCRIPTION_KEY, COMMAND_NAME_KEY, COMMAND_PRIVATE_KEY, DICSORD_MODULE_OPTIONS_KEY, INTERNAL_EVENTS_KEY, INTERACTION_TYPE_KEY, COMMAND_OPTIONS_KEY, COMMAND_PRIVATE_GUILD_KEY, INTERACTION_RUN_METHOD_KEY, OPTIONS_PARAMETER_INDEX_KEY, INTERACTION_PARAMETER_INDEX_KEY, COMMAND_SUBCOMMAND_GROUPS_KEY, COMMAND_SUBCOMMANDS_KEY, MODULE_TYPE_KEY, ModuleType, COMMAND_MODULE_COMMANDS_KEY, MESSAGE_COMPONENT_MODULE_COMPONENTS_KEY, BUTTON_OPTIONS_KEY, SELECT_MENU_OPTIONS_KEY, MODAL_OPTIONS_KEY, MODAL_TEXT_INPUT_VALUE_INDEX_KEY, CONTEXT_MENU_TYPE_KEY, INTERACTION_INTEGRATION_TYPES_KEY, MODAL_SELECT_MENU_VALUE_INDEX_KEY, MODAL_FILE_UPLOAD_VALUE_INDEX_KEY, MODAL_COMPONENTS_KEY, EVENT_MODULE_LISTENERS_KEY } from "./decorators/Constants";
 import { InteractionType, SlashCommandOptions } from "./Constants";
 import { ContextMenuOptions, OptionsIndex } from "./decorators/CommandDecorator";
 import { FieldIndex, ModalComponentData, ModalFieldIndex, ModalLabelComponentData, Plugin } from ".";
 import { Util } from "../utils/Util";
-import { Listener } from "./components/Listener";
+import { compileCustomId, CustomIdRoute, customIdRoutesOverlap } from "../utils/CustomId";
 
 /** The logger interface used for logging application events and errors. You can implement this interface to create a custom logger or use the default console logger. */
 export interface Logger {
@@ -118,6 +118,7 @@ export class DiscordApp {
     #loadStartTimestamp!: number;
     #commandRegistry = new Map<string, Handler>();
     #componentRegistry = new Map<string, Handler>();
+    #componentPatterns = new Map<InteractionType, { handler: Handler, route: CustomIdRoute }[]>();
     #eventBindings: { event: keyof ClientEvents, listener: (...args: any[]) => void }[] = [];
 
     private constructor() {
@@ -190,6 +191,16 @@ export class DiscordApp {
         return JSON.stringify([type, customId]);
     }
 
+    #matchComponent(type: InteractionType, customId: string): { handler: Handler, parameters: Record<string, string> } | undefined {
+        const exact = this.#componentRegistry.get(this.#componentKey(type, customId));
+        if (exact) return { handler: exact, parameters: {} };
+        for (const { handler, route } of this.#componentPatterns.get(type) ?? []) {
+            const parameters = route.match(customId);
+            if (parameters) return { handler, parameters };
+        }
+        return undefined;
+    }
+
     #resolveChatHandler(command: Handler, itr: ChatInputCommandInteraction | AutocompleteInteraction): Handler | undefined {
         const group = itr.options.getSubcommandGroup(false);
         const subcommand = itr.options.getSubcommand(false);
@@ -204,7 +215,7 @@ export class DiscordApp {
         return command;
     }
 
-    #arguments(handler: Handler, itr: Interaction, fallback: boolean = false): any[] {
+    #arguments(handler: Handler, itr: Interaction, fallback: boolean = false, parameters: Record<string, string> = {}): any[] {
         const args: any[] = fallback ? [itr] : [];
         const interactionIndex = Reflect.getMetadata(INTERACTION_PARAMETER_INDEX_KEY, handler);
         if (typeof interactionIndex === "number") args[interactionIndex] = itr;
@@ -240,6 +251,7 @@ export class DiscordApp {
                 }
             }
         }
+        for (const parameter of Reflect.getMetadata(CUSTOM_ID_PARAMETER_INDEX_KEY, handler) ?? []) args[parameter.index] = parameters[parameter.name];
         return args;
     }
 
@@ -251,9 +263,9 @@ export class DiscordApp {
         ];
     }
 
-    async #execute(handler: Handler, itr: Interaction, fallback: boolean = false): Promise<void> {
+    async #execute(handler: Handler, itr: Interaction, fallback: boolean = false, parameters: Record<string, string> = {}): Promise<void> {
         const method = Reflect.getMetadata(INTERACTION_RUN_METHOD_KEY, handler) as string | symbol;
-        const instance = new handler(...this.#arguments(handler, itr, fallback));
+        const instance = new handler(...this.#arguments(handler, itr, fallback, parameters));
         await instance[method]();
     }
 
@@ -281,8 +293,8 @@ export class DiscordApp {
                 else if (itr.isAnySelectMenu()) type = InteractionType.SELECT_MENU;
                 else if (itr.isModalSubmit()) type = InteractionType.MODAL_SUBMIT;
                 else return;
-                const handler = this.#componentRegistry.get(this.#componentKey(type, itr.customId));
-                if (handler) await this.#execute(handler, itr, type !== InteractionType.MODAL_SUBMIT);
+                const match = this.#matchComponent(type, itr.customId);
+                if (match) await this.#execute(match.handler, itr, type !== InteractionType.MODAL_SUBMIT, match.parameters);
             }
         } catch (error) {
             this.#logError(error);
@@ -380,9 +392,18 @@ export class DiscordApp {
         if (type === InteractionType.BUTTON && options.customId === undefined) return;
         if (typeof options.customId !== "string" || options.customId.length === 0 || options.customId.length > 100) throw new TypeError(component.name + ": custom ID must contain 1-100 characters.");
         this.#validateHandler(component);
-        const key = this.#componentKey(type, options.customId);
-        if (this.#componentRegistry.has(key)) throw new TypeError("Duplicate component custom ID: " + options.customId);
-        this.#componentRegistry.set(key, component);
+        const pattern = Reflect.getMetadata(CUSTOM_ID_PATTERN_KEY, component);
+        if (pattern !== undefined) {
+            const route = compileCustomId(pattern);
+            const routes = this.#componentPatterns.get(type) ?? [];
+            if (routes.some(existing => customIdRoutesOverlap(existing.route, route))) throw new TypeError("Ambiguous custom ID pattern: " + pattern);
+            routes.push({ handler: component, route });
+            this.#componentPatterns.set(type, routes);
+        } else {
+            const key = this.#componentKey(type, options.customId);
+            if (this.#componentRegistry.has(key)) throw new TypeError("Duplicate component custom ID: " + options.customId);
+            this.#componentRegistry.set(key, component);
+        }
         if (type === InteractionType.BUTTON) this.#buttons.push(component);
         else if (type === InteractionType.SELECT_MENU) this.#selectMenus.push(component);
         else this.#modals.push(component);
@@ -398,6 +419,13 @@ export class DiscordApp {
             indexes.add(index);
         };
         if (interactionIndex !== undefined) addIndex(interactionIndex);
+        const customIdParameters = Reflect.getMetadata(CUSTOM_ID_PARAMETER_INDEX_KEY, handler) ?? [];
+        const pattern = Reflect.getMetadata(CUSTOM_ID_PATTERN_KEY, handler);
+        const names = pattern === undefined ? [] : compileCustomId(pattern).names;
+        for (const parameter of customIdParameters) {
+            addIndex(parameter.index);
+            if (!names.includes(parameter.name)) throw new TypeError(handler.name + ": unknown custom ID parameter " + parameter.name);
+        }
         const options = (Reflect.getMetadata(OPTIONS_PARAMETER_INDEX_KEY, handler) ?? []) as OptionsIndex[];
         const definitions = Reflect.getMetadata(COMMAND_OPTIONS_KEY, handler) ?? [];
         for (const option of options) {
