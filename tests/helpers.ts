@@ -2,7 +2,7 @@ import { Client } from "discord.js";
 import { vi } from "vitest";
 import { BaseDiscordModule, CommandModule, DiscordApp, DiscordModule, MessageComponentModule } from "../src";
 
-export function createApp(commands: any[] = [], components: any[] = [], imports: any[] = [], options: any = {}) {
+export function createApp(commands: any[] = [], components: any[] = [], imports: any[] = [], options: any = {}, appOptions: any = {}) {
     class Commands {}
     CommandModule({ commands })(Commands);
     class Components {}
@@ -13,7 +13,7 @@ export function createApp(commands: any[] = [], components: any[] = [], imports:
     }
     DiscordModule({ token: "test-token", intents: [], imports: [Commands, Components, ...imports], ...options })(Main);
     const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
-    const app = DiscordApp.create(Main, { logger });
+    const app = DiscordApp.create(Main, { logger, ...appOptions });
     return { app, client, logger };
 }
 

@@ -4,7 +4,7 @@ import { DiscordModuleEvents,  ModuleOptions } from "./decorators/DiscordModuleD
 import { AUTOCOMPLETE_METHODS_KEY, CUSTOM_ID_PATTERN_KEY, CUSTOM_ID_PARAMETER_INDEX_KEY, INTERACTION_GUARDS_KEY, INTERACTION_COOLDOWN_KEY, COMMAND_DESCRIPTION_KEY, COMMAND_NAME_KEY, COMMAND_PRIVATE_KEY, DICSORD_MODULE_OPTIONS_KEY, INTERNAL_EVENTS_KEY, INTERACTION_TYPE_KEY, COMMAND_OPTIONS_KEY, COMMAND_PRIVATE_GUILD_KEY, INTERACTION_RUN_METHOD_KEY, OPTIONS_PARAMETER_INDEX_KEY, INTERACTION_PARAMETER_INDEX_KEY, COMMAND_SUBCOMMAND_GROUPS_KEY, COMMAND_SUBCOMMANDS_KEY, MODULE_TYPE_KEY, ModuleType, COMMAND_MODULE_COMMANDS_KEY, MESSAGE_COMPONENT_MODULE_COMPONENTS_KEY, BUTTON_OPTIONS_KEY, SELECT_MENU_OPTIONS_KEY, MODAL_OPTIONS_KEY, MODAL_TEXT_INPUT_VALUE_INDEX_KEY, CONTEXT_MENU_TYPE_KEY, INTERACTION_INTEGRATION_TYPES_KEY, MODAL_SELECT_MENU_VALUE_INDEX_KEY, MODAL_FILE_UPLOAD_VALUE_INDEX_KEY, MODAL_COMPONENTS_KEY, EVENT_MODULE_LISTENERS_KEY } from "./decorators/Constants";
 import { InteractionType, SlashCommandOptions } from "./Constants";
 import { ContextMenuOptions, OptionsIndex } from "./decorators/CommandDecorator";
-import { FieldIndex, ModalComponentData, ModalFieldIndex, ModalLabelComponentData, Plugin } from ".";
+import { FieldIndex, ModalComponentData, ModalFieldIndex, ModalLabelComponentData, Plugin, PluginContext, PluginInteractionContext } from ".";
 import { CooldownOptions, InteractionGuard } from "./decorators/ExecutionDecorator";
 import { Util } from "../utils/Util";
 import { compileCustomId, CustomIdRoute, customIdRoutesOverlap } from "../utils/CustomId";
@@ -117,6 +117,14 @@ export class DiscordApp {
     #selectMenus!: (new (...args: any[]) => any)[];
     #modals!: (new (...args: any[]) => any)[];
     #loadStartTimestamp!: number;
+    #initialization?: Promise<void>;
+    #initializedPlugins: Plugin[] = [];
+    #stopPromise?: Promise<void>;
+    #stopped = false;
+    #inFlight = new Set<Promise<unknown>>();
+    #interactionListener = (itr: Interaction) => {
+        if (!this.#stopped) this.#track(this.#autoHandler(itr));
+    };
     #cooldowns = new Map<Handler, Map<string, number>>();
     #commandRegistry = new Map<string, Handler>();
     #componentRegistry = new Map<string, Handler>();
@@ -131,10 +139,63 @@ export class DiscordApp {
 
     /** Logs in and deploys commands by default. Pass false to manage deployment separately. */
     async login(options: { deployCommands?: boolean } = {}): Promise<void> {
+        await this.initialize();
         this.#rest.setToken(this.#moduleOptions.token);
         await this.#client.login(this.#moduleOptions.token);
         this.#module.logger.info("Successfully logged in.");
         if (options.deployCommands !== false) await this.deployCommands();
+    }
+
+    #pluginContext(): PluginContext {
+        return { app: this, client: this.#client, logger: this.#module.logger };
+    }
+
+    /** Initializes plugins once, including concurrent calls; no Discord connection is required. */
+    async initialize(): Promise<void> {
+        if (this.#stopped) throw new Error("Application has stopped.");
+        this.#initialization ??= (async () => {
+            for (const plugin of this.#appOptions.plugins ?? []) {
+                this.#initializedPlugins.push(plugin);
+                await plugin.onInit?.(this.#pluginContext());
+            }
+        })();
+        await this.#initialization;
+        if (this.#stopped) throw new Error("Application has stopped.");
+    }
+
+    #track(task: Promise<unknown>): void {
+        this.#inFlight.add(task);
+        task.then(() => this.#inFlight.delete(task), error => {
+            this.#inFlight.delete(task);
+            this.#logError(error);
+        });
+    }
+
+    /** Stops accepting events, drains handlers, stops plugins in reverse order, and destroys the client. */
+    stop(): Promise<void> {
+        this.#stopPromise ??= this.#stop();
+        return this.#stopPromise;
+    }
+
+    async #stop(): Promise<void> {
+        this.#stopped = true;
+        this.#client.off("interactionCreate", this.#interactionListener);
+        for (const binding of this.#eventBindings) this.#client.off(binding.event, binding.listener);
+        this.#eventBindings = [];
+        if (this.#initialization) await this.#initialization.catch(error => this.#logError(error));
+        await Promise.allSettled([...this.#inFlight]);
+        const errors: unknown[] = [];
+        for (const plugin of [...this.#initializedPlugins].reverse()) {
+            try { await plugin.onStop?.(this.#pluginContext()); }
+            catch (error) { this.#logError(error); errors.push(error); }
+        }
+        try { await this.#client.destroy(); }
+        catch (error) { this.#logError(error); errors.push(error); }
+        this.#rest.clearHashSweeper();
+        this.#rest.clearHandlerSweeper();
+        this.#cooldowns.clear();
+        this.#initializedPlugins = [];
+        if (errors.length) throw new AggregateError(errors, "Application shutdown failed.");
     }
 
     /** Builds command JSON without logging in or making REST requests. */
@@ -167,6 +228,7 @@ export class DiscordApp {
 
     /** Deploys each scope once; REST failures reject instead of reporting startup success. */
     async deployCommands(): Promise<void> {
+        if (this.#stopped) throw new Error("Application has stopped.");
         if (!this.#client.user) throw new Error("Log in before deploying commands.");
         const manifest = this.getCommandManifest();
         if (!this.#moduleOptions.test?.enable) {
@@ -307,24 +369,33 @@ export class DiscordApp {
         return true;
     }
 
-    async #execute(handler: Handler, itr: Interaction, fallback: boolean = false, parameters: Record<string, string> = {}, parents: Handler[] = []): Promise<void> {
-        if (!await this.#checkPolicies(handler, itr, parameters, parents)) return;
-        const method = Reflect.getMetadata(INTERACTION_RUN_METHOD_KEY, handler) as string | symbol;
+    async #execute(handler: Handler, itr: Interaction, fallback: boolean = false, parameters: Record<string, string> = {}, parents: Handler[] = [], methodOverride?: string | symbol, useCooldown: boolean = true): Promise<any> {
+        if (!await this.#checkPolicies(handler, itr, parameters, parents, useCooldown)) return;
+        const context: PluginInteractionContext = { ...this.#pluginContext(), interaction: itr, handler, parameters };
+        for (const plugin of this.#initializedPlugins) {
+            if (await plugin.onBeforeInteraction?.(context) === false) {
+                await this.#deny(itr, "You cannot use this interaction.");
+                return;
+            }
+        }
+        const method = methodOverride ?? Reflect.getMetadata(INTERACTION_RUN_METHOD_KEY, handler) as string | symbol;
         const instance = new handler(...this.#arguments(handler, itr, fallback, parameters));
-        await instance[method]();
+        context.result = await instance[method]();
+        for (const plugin of this.#initializedPlugins) await plugin.onAfterInteraction?.(context);
+        return context.result;
     }
 
     async #autoHandler(itr: Interaction): Promise<void> {
         try {
+            await this.initialize();
+            if (this.#stopped) return;
             if (itr.isAutocomplete()) {
                 const command = this.#findCommand(itr);
                 const handler = command && this.#resolveChatHandler(command, itr);
                 const optionName = itr.options.getFocused(true).name;
                 const method = handler && Reflect.getMetadata(AUTOCOMPLETE_METHODS_KEY, handler)?.[optionName];
                 if (!handler || method === undefined) { await itr.respond([]); return; }
-                if (!await this.#checkPolicies(handler, itr, {}, command ? [command] : [], false)) return;
-                const instance = new handler(...this.#arguments(handler, itr, true));
-                const choices = await instance[method]();
+                const choices = await this.#execute(handler, itr, true, {}, command ? [command] : [], method, false);
                 if (!itr.responded) await itr.respond(choices ?? []);
             } else if (itr.isChatInputCommand()) {
                 const command = this.#findCommand(itr);
@@ -343,7 +414,7 @@ export class DiscordApp {
                 if (match) await this.#execute(match.handler, itr, type !== InteractionType.MODAL_SUBMIT, match.parameters);
             }
         } catch (error) {
-            this.#logError(error);
+            await this.#reportError(error, itr);
             try {
                 if (itr.isAutocomplete() && !itr.responded) await itr.respond([]);
                 else if (itr.isRepliable() && !itr.replied) {
@@ -358,13 +429,22 @@ export class DiscordApp {
         this.#module.logger.error(error instanceof Error ? error.stack ?? error.message : String(error));
     }
 
+    async #reportError(error: unknown, interaction?: Interaction): Promise<void> {
+        this.#logError(error);
+        for (const plugin of this.#initializedPlugins) {
+            try { await plugin.onError?.(error, { ...this.#pluginContext(), interaction }); }
+            catch (pluginError) { this.#logError(pluginError); }
+        }
+    }
+
     #registerEvents(instance: any, constructor: Handler): void {
         const events = (Reflect.getMetadata(INTERNAL_EVENTS_KEY, constructor) ?? []) as DiscordModuleEvents[];
         for (const event of events) {
             if (typeof instance[event.methodName] !== "function") throw new TypeError(constructor.name + ": invalid event method " + event.methodName);
             const listener = (...args: any[]) => {
-                try { Promise.resolve(instance[event.methodName](...args)).catch(error => this.#logError(error)); }
-                catch (error) { this.#logError(error); }
+                if (this.#stopped) return;
+                try { this.#track(Promise.resolve(instance[event.methodName](...args)).catch(error => this.#reportError(error))); }
+                catch (error) { this.#track(this.#reportError(error)); }
             };
             this.#client.on(event.eventName, listener);
             this.#eventBindings.push({ event: event.eventName, listener });
@@ -401,7 +481,7 @@ export class DiscordApp {
         this.#registerEvents(this.#module, this.#moduleFunction);
         for (const module of eventModules) this.#registerEvents(new module(this.#client, this.#appOptions.logger!), module);
         for (const listener of listeners) this.#registerEvents(new listener(this.#client, this.#appOptions.logger!), listener);
-        this.#client.on("interactionCreate", itr => this.#autoHandler(itr));
+        this.#client.on("interactionCreate", this.#interactionListener);
     }
 
     #registerCommand(command: Handler): void {
