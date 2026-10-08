@@ -269,7 +269,7 @@ export function ModalLabel(options: ModalLabelOptions) {
                 break;
         }
 
-        components.push({ customId: component.customId, component: label, outerType: "label", innerType: component.type });
+        components.push({ customId: options.customId, component: label, outerType: "label", innerType: component.type });
 
         Reflect.defineMetadata(MODAL_COMPONENTS_KEY, components, constructor);
     }
