@@ -477,6 +477,7 @@ export class DiscordApp {
         }
         for (const command of this.#commands) this.#registerCommand(command);
         for (const component of components) this.#registerComponent(component);
+        this.getCommandManifest();
         const { token: _token, imports: _imports, commands: _commands, components: _components, listeners: _listeners, test: _test, disableCache, ...clientOptions } = options;
         if (disableCache) {
             if (clientOptions.makeCache) throw new TypeError("Use either disableCache or makeCache, not both.");
@@ -562,7 +563,13 @@ export class DiscordApp {
         const definitions = Reflect.getMetadata(COMMAND_OPTIONS_KEY, handler) ?? [];
         for (const option of options) {
             addIndex(option.index);
-            if (!definitions.some((definition: any) => definition.name === option.name)) throw new TypeError(handler.name + ": unknown option injection " + option.name);
+            const definition = definitions.find((definition: any) => definition.name === option.name);
+            if (!definition) throw new TypeError(handler.name + ": unknown option injection " + option.name);
+            const optionTypes: Record<string, number> = {
+                getString: 3, getInteger: 4, getBoolean: 5, getUser: 6,
+                getChannel: 7, getRole: 8, getMentionable: 9, getNumber: 10, getAttachment: 11
+            };
+            if (definition.toJSON().type !== optionTypes[option.getMethod]) throw new TypeError(handler.name + ": option injection type mismatch for " + option.name);
         }
         const autocomplete = Reflect.getMetadata(AUTOCOMPLETE_METHODS_KEY, handler) ?? {};
         for (const definition of definitions) {

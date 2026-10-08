@@ -1,6 +1,6 @@
 import { ApplicationCommandType, ButtonStyle, TextInputStyle } from "discord.js";
 import { describe, expect, it, vi } from "vitest";
-import { AddSubcommand, Button, Command, ContextMenu, Interaction, Modal, ModalLabel, Private, Run, StringOption, StringOptionInjection, Subcommand, TextInputFieldInjection } from "../src";
+import { AddSubcommand, Button, Command, ContextMenu, IntegerOptionInjection, Interaction, Modal, ModalLabel, Private, Run, StringOption, StringOptionInjection, Subcommand, TextInputFieldInjection } from "../src";
 import { createApp, interaction, resolveOptions } from "./helpers";
 
 function run(constructor: any) {
@@ -94,6 +94,14 @@ describe("interaction routing", () => {
 });
 
 describe("startup validation", () => {
+    it("rejects option injections with incompatible types", () => {
+        class Example { run() {} }
+        Command({ name: "example", description: "Example" })(run(Example));
+        StringOption({ name: "value", description: "Value" })(Example);
+        IntegerOptionInjection("value")(Example, undefined, 0);
+        expect(() => createApp([Example])).toThrow("option injection type mismatch");
+    });
+
     it("rejects missing run methods", () => {
         class Example {}
         Command({ name: "example", description: "Example" })(Example);

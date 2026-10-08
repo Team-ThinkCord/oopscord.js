@@ -67,7 +67,6 @@ describe("command deployment", () => {
     });
 
     it("rejects collisions introduced by test deployment scope", () => {
-        const { app } = createApp([command("same"), command("same", "test-guild")], [], [], { test: { enable: true, guild: "test-guild" } });
-        expect(() => app.getCommandManifest()).toThrow("Duplicate deployed command");
+        expect(() => createApp([command("same"), command("same", "test-guild")], [], [], { test: { enable: true, guild: "test-guild" } })).toThrow("Duplicate deployed command");
     });
 });
