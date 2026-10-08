@@ -2,10 +2,14 @@
   "name": "oopscord.js",
   "version": "0.0.30",
   "description": "An easy way to make discord apps in typescript.",
-  "main": "dist",
+  "main": "./dist/index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
-    "prepublishOnly": "tsc"
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:package": "npm run build && node scripts/check-package.cjs",
+    "prepublishOnly": "npm run typecheck && npm test && npm run test:package"
   },
   "repository": {
     "type": "git",
@@ -21,12 +25,13 @@
   "author": "Team-ThinkCord",
   "license": "Apache-2.0",
   "bugs": {
-    "url": "https://github.com/Team-ThinkCord/tDis/issues"
+    "url": "https://github.com/Team-ThinkCord/oopscord.js/issues"
   },
-  "homepage": "https://github.com/Team-ThinkCord/tDis#readme",
+  "homepage": "https://github.com/Team-ThinkCord/oopscord.js#readme",
   "private": false,
   "dependencies": {
-    "reflect-metadata": "^0.1.14"
+    "reflect-metadata": "^0.1.14",
+    "discord-api-types": "^0.38.40"
   },
   "devDependencies": {
     "@types/node": "^20.19.35",
@@ -34,5 +39,25 @@
     "typescript": "^5.8.3",
     "vitest": "^4.0.18",
     "yarn": "^1.22.21"
+  },
+  "type": "commonjs",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "peerDependencies": {
+    "discord.js": "^14.26.4"
   }
 }
