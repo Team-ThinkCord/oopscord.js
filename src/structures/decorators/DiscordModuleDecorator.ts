@@ -73,4 +73,3 @@ export function DiscordModule(option1: ModuleOptions) {
 //         Reflect.defineMetadata(DISCORD_MODULE_EXTERNAL_EVENTS_KEY, events, target.constructor);
 //     }
 // }
-

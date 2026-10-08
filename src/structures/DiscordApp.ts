@@ -1,4 +1,4 @@
-import { AnySelectMenuInteraction, ButtonInteraction, ChatInputCommandInteraction, Client, ClientEvents, Collection, ContextMenuCommandBuilder, ContextMenuCommandInteraction, ContextMenuCommandType, Interaction, LabelBuilder, ModalSubmitInteraction, REST, SlashCommandBuilder } from "discord.js";
+import { AnySelectMenuInteraction, ButtonInteraction, ChatInputCommandInteraction, Client, ClientEvents, Collection, ContextMenuCommandBuilder, ContextMenuCommandInteraction, ContextMenuCommandType, Interaction, LabelBuilder, ModalSubmitInteraction, MessageFlags, REST, SlashCommandBuilder } from "discord.js";
 import { ApplicationIntegrationType, RESTPostAPIApplicationCommandsJSONBody, Routes } from "discord-api-types/v10";
 import { DiscordModuleEvents,  ModuleOptions } from "./decorators/DiscordModuleDecorator";
 import { COMMAND_DESCRIPTION_KEY, COMMAND_NAME_KEY, COMMAND_PRIVATE_KEY, DICSORD_MODULE_OPTIONS_KEY, INTERNAL_EVENTS_KEY, INTERACTION_TYPE_KEY, COMMAND_OPTIONS_KEY, COMMAND_PRIVATE_GUILD_KEY, INTERACTION_RUN_METHOD_KEY, OPTIONS_PARAMETER_INDEX_KEY, INTERACTION_PARAMETER_INDEX_KEY, COMMAND_SUBCOMMAND_GROUPS_KEY, COMMAND_SUBCOMMANDS_KEY, MODULE_TYPE_KEY, ModuleType, COMMAND_MODULE_COMMANDS_KEY, MESSAGE_COMPONENT_MODULE_COMPONENTS_KEY, BUTTON_OPTIONS_KEY, SELECT_MENU_OPTIONS_KEY, MODAL_OPTIONS_KEY, MODAL_TEXT_INPUT_VALUE_INDEX_KEY, CONTEXT_MENU_TYPE_KEY, INTERACTION_INTEGRATION_TYPES_KEY, MODAL_SELECT_MENU_VALUE_INDEX_KEY, MODAL_FILE_UPLOAD_VALUE_INDEX_KEY, MODAL_COMPONENTS_KEY, EVENT_MODULE_LISTENERS_KEY } from "./decorators/Constants";
@@ -69,7 +69,7 @@ export class BaseDiscordModule {
     }
 }
 
-let a1 = false;
+type Handler = new (...args: any[]) => any;
 
 /**
  * Main application class for managing Discord bot functionality.
@@ -110,12 +110,11 @@ export class DiscordApp {
     #selectMenus!: (new (...args: any[]) => any)[];
     #modals!: (new (...args: any[]) => any)[];
     #loadStartTimestamp!: number;
+    #commandRegistry = new Map<string, Handler>();
+    #componentRegistry = new Map<string, Handler>();
+    #eventBindings: { event: keyof ClientEvents, listener: (...args: any[]) => void }[] = [];
 
-    constructor() {
-        if (!a1) throw new ReferenceError("Please use DiscordApp.create()");
-
-        a1 = false;
-
+    private constructor() {
         this.#loadStartTimestamp = Date.now();
 
         this.#rest = new REST({ version: "10" });
@@ -215,306 +214,240 @@ export class DiscordApp {
         this.#module.logger.info("Application took " + (Date.now() - this.#loadStartTimestamp) + "ms to load.");
     }
 
-    /**
-     * Handles incoming chat input command interactions by routing them to the appropriate command handler based on the command name, subcommand group, and subcommand. It uses reflection metadata to determine which handler to invoke and what arguments to pass.
-     * @param itr The chat input command interaction to handle.
-     * @returns {void}
-     * @internal
-     */
-    #chatInputCommandHandler(itr: ChatInputCommandInteraction): void {
-        const commands = this.#commands.filter(i => Reflect.getMetadata(INTERACTION_TYPE_KEY, i) == InteractionType.CHAT_INPUT_COMMAND);
+    #commandKey(type: InteractionType, name: string, guild: string = "global", contextType: number = 0): string {
+        return JSON.stringify([guild, type, contextType, name]);
+    }
 
-        const commandName = itr.commandName;
-        const command = commands.find(c => Reflect.getMetadata(COMMAND_NAME_KEY, c) == commandName);
+    #findCommand(itr: ChatInputCommandInteraction | ContextMenuCommandInteraction): Handler | undefined {
+        const type = itr.isChatInputCommand() ? InteractionType.CHAT_INPUT_COMMAND : InteractionType.CONTEXT_MENU_COMMAND;
+        const contextType = type === InteractionType.CONTEXT_MENU_COMMAND ? itr.commandType : 0;
+        const privateHandler = itr.guildId ? this.#commandRegistry.get(this.#commandKey(type, itr.commandName, itr.guildId, contextType)) : undefined;
+        return privateHandler ?? this.#commandRegistry.get(this.#commandKey(type, itr.commandName, "global", contextType));
+    }
 
-        if (!command) return;
+    #componentKey(type: InteractionType, customId: string): string {
+        return JSON.stringify([type, customId]);
+    }
 
-        if (itr.options.getSubcommandGroup(false)) {
-            let handler = (Reflect.getMetadata(COMMAND_SUBCOMMAND_GROUPS_KEY, command)[itr.options.getSubcommandGroup(true)] as Array<(new (...args: any[]) => any)>)?.find(c => Reflect.getMetadata(COMMAND_NAME_KEY, c) == itr.options.getSubcommand(true));
-
-            if (!handler) return;
-
-            let runMethod: string = Reflect.getMetadata(INTERACTION_RUN_METHOD_KEY, handler);
-            let preArgs: (number | OptionsIndex)[] = [ Reflect.getMetadata(INTERACTION_PARAMETER_INDEX_KEY, handler), ...(Reflect.getMetadata(OPTIONS_PARAMETER_INDEX_KEY, handler) || []) ];
-            let args: (ChatInputCommandInteraction | any)[] = Array(preArgs.length).fill(null);
-
-            if (runMethod == undefined) throw new TypeError("Failed to get the run method. Did you add the @Run decorator?");
-
-            preArgs.forEach(arg => {
-                if (typeof arg == "number") args[arg] = itr;
-                else args[arg.index] = (itr.options[arg.getMethod] as (name: string) => any)(arg.name)
-            });
-
-            let cmd = new handler(...args);
-
-            cmd[runMethod]();
-        } else if (itr.options.getSubcommand(false)) {
-            let handler = (Reflect.getMetadata(COMMAND_SUBCOMMANDS_KEY, command) as (new (...args: any[]) => any)[]).find(c => Reflect.getMetadata(COMMAND_NAME_KEY, c) == itr.options.getSubcommand(true));
-
-            if (!handler) return;
-
-            let runMethod: string = Reflect.getMetadata(INTERACTION_RUN_METHOD_KEY, handler);
-            let preArgs: (number | OptionsIndex)[] = [ Reflect.getMetadata(INTERACTION_PARAMETER_INDEX_KEY, handler), ...(Reflect.getMetadata(OPTIONS_PARAMETER_INDEX_KEY, handler) || []) ];
-            let args: (ChatInputCommandInteraction | any)[] = Array(preArgs.length).fill(null);
-
-            if (runMethod == undefined) throw new TypeError("Failed to get the run method. Did you add the @Run decorator?");
-
-            preArgs.forEach(arg => {
-                if (typeof arg == "number") args[arg] = itr;
-                else args[arg.index] = (itr.options[arg.getMethod] as (name: string) => any)(arg.name)
-            });
-
-            let cmd = new handler(...args);
-
-            cmd[runMethod]();
-        } else {
-            let runMethod: string = Reflect.getMetadata(INTERACTION_RUN_METHOD_KEY, command);
-            let preArgs: (number | OptionsIndex)[] = [ Reflect.getMetadata(INTERACTION_PARAMETER_INDEX_KEY, command), ...(Reflect.getMetadata(OPTIONS_PARAMETER_INDEX_KEY, command) || []) ];
-            let args: (ChatInputCommandInteraction | any)[] = Array(preArgs.length).fill(null);
-
-            if (runMethod == undefined) throw new TypeError("Failed to get the run method. Did you add the @Run decorator?");
-
-            preArgs.forEach(arg => {
-                if (typeof arg == "number") args[arg] = itr;
-                else args[arg.index] = (itr.options[arg.getMethod] as (name: string) => any)(arg.name)
-            });
-
-            let cmd = new command(...args);
-
-            cmd[runMethod]();
+    #resolveChatHandler(command: Handler, itr: ChatInputCommandInteraction): Handler | undefined {
+        const group = itr.options.getSubcommandGroup(false);
+        const subcommand = itr.options.getSubcommand(false);
+        if (group) {
+            const groups = Reflect.getMetadata(COMMAND_SUBCOMMAND_GROUPS_KEY, command) ?? {};
+            return (groups[group] as Handler[] | undefined)?.find(c => Reflect.getMetadata(COMMAND_NAME_KEY, c) === subcommand);
         }
+        if (subcommand) {
+            const children = (Reflect.getMetadata(COMMAND_SUBCOMMANDS_KEY, command) ?? []) as Handler[];
+            return children.find(c => Reflect.getMetadata(COMMAND_NAME_KEY, c) === subcommand);
+        }
+        return command;
     }
 
-    /**
-     * Handles incoming context menu command interactions by routing them to the appropriate command handler based on the command name and type. It uses reflection metadata to determine which handler to invoke and what arguments to pass.
-     * @param itr The context menu command interaction to handle.
-     * @returns {void}
-     * @internal
-     */
-    #contextMenuCommandHandler(itr: ContextMenuCommandInteraction): void {
-        const commands = this.#commands.filter(i => Reflect.getMetadata(INTERACTION_TYPE_KEY, i) == InteractionType.CONTEXT_MENU_COMMAND);
-
-        const commandName = itr.commandName;
-        const command = commands.find(c => Reflect.getMetadata(COMMAND_NAME_KEY, c) == commandName && (Reflect.getMetadata(COMMAND_OPTIONS_KEY, c) as ContextMenuOptions).type == itr.commandType);
-
-        if (!command) return;
-
-        let runMethod: string = Reflect.getMetadata(INTERACTION_RUN_METHOD_KEY, command);
-
-        if (runMethod == undefined) throw new TypeError("Failed to get the run method. Did you add the @Run decorator?");
-
-        let cmd = new command(itr);
-
-        cmd[runMethod]();
-    }
-
-    /**
-     * Handles incoming button interactions by routing them to the appropriate button handler based on the custom ID. It uses reflection metadata to determine which handler to invoke and what arguments to pass.
-     * @param itr The button interaction to handle.
-     * @returns {void}
-     * @internal
-     */
-    #buttonHandler(itr: ButtonInteraction): void {
-        const button = this.#buttons.find(b => Reflect.getMetadata(BUTTON_OPTIONS_KEY, b).customId == itr.customId);
-
-        if (!button) return;
-
-        let runMethod: string = Reflect.getMetadata(INTERACTION_RUN_METHOD_KEY, button);
-
-        if (runMethod == undefined) throw new TypeError("Failed to get the run method. Did you add the @Run decorator?");
-
-        let cmd = new button(itr);
-
-        cmd[runMethod]();
-    }
-
-    /**
-     * Handles incoming select menu interactions by routing them to the appropriate select menu handler based on the custom ID. It uses reflection metadata to determine which handler to invoke and what arguments to pass.
-     * @param itr The select menu interaction to handle.
-     * @returns {void}
-     * @internal
-     */
-    #selectMenuHandler(itr: AnySelectMenuInteraction): void {
-        const selectMenu = this.#selectMenus.find(b => Reflect.getMetadata(SELECT_MENU_OPTIONS_KEY, b).customId == itr.customId);
-
-        if (!selectMenu) return;
-
-        let runMethod: string = Reflect.getMetadata(INTERACTION_RUN_METHOD_KEY, selectMenu);
-
-        if (runMethod == undefined) throw new TypeError("Failed to get the run method. Did you add the @Run decorator?");
-
-        let cmd = new selectMenu(itr);
-
-        cmd[runMethod]();
-    }
-
-    /**
-     * Handles incoming modal submit interactions by routing them to the appropriate modal handler based on the custom ID. It uses reflection metadata to determine which handler to invoke and what arguments to pass, including extracting values from text input components if necessary.
-     * @param itr The modal submit interaction to handle.
-     * @returns {void}
-     * @internal
-     */
-    #modalHandler(itr: ModalSubmitInteraction): void {
-        const modal = this.#modals.find(b => Reflect.getMetadata(MODAL_OPTIONS_KEY, b).customId == itr.customId);
-
-        if (!modal) return;
-
-        const modalComponents = Reflect.getMetadata(MODAL_COMPONENTS_KEY, modal) as ModalComponentData[];
-
-        let runMethod: string = Reflect.getMetadata(INTERACTION_RUN_METHOD_KEY, modal);
-        let preArgs: (number | FieldIndex)[] = [ Reflect.getMetadata(INTERACTION_PARAMETER_INDEX_KEY, modal), ...(Reflect.getMetadata(MODAL_TEXT_INPUT_VALUE_INDEX_KEY, modal) || []), ...(Reflect.getMetadata(MODAL_SELECT_MENU_VALUE_INDEX_KEY, modal) || []), ...(Reflect.getMetadata(MODAL_FILE_UPLOAD_VALUE_INDEX_KEY, modal) || []) ];
-        let args: (ModalSubmitInteraction | any)[] = Array(preArgs.length).fill(null);
-
-        preArgs.forEach(arg => {
-            if (typeof arg == "number") {
-                args[arg] = itr;
-            } else {
-                const fieldIndex = arg as ModalFieldIndex;
-
-                switch (fieldIndex.type) {
-                    case "text_input":
-                        args[arg.index] = itr.fields.getTextInputValue(fieldIndex.customId);
-
-                        break;
-                    case "select_menu":
-                        const getMethods: Record<string, (customId: string) => any> = {
-                            "string_select": itr.fields.getStringSelectValues,
-                            "user_select": itr.fields.getSelectedUsers,
-                            "role_select": itr.fields.getSelectedRoles,
-                            "mentionable_select": itr.fields.getSelectedMentionables,
-                            "channel_select": itr.fields.getSelectedChannels
+    #arguments(handler: Handler, itr: Interaction, fallback: boolean = false): any[] {
+        const args: any[] = fallback ? [itr] : [];
+        const interactionIndex = Reflect.getMetadata(INTERACTION_PARAMETER_INDEX_KEY, handler);
+        if (typeof interactionIndex === "number") args[interactionIndex] = itr;
+        if (itr.isChatInputCommand()) {
+            const options = (Reflect.getMetadata(OPTIONS_PARAMETER_INDEX_KEY, handler) ?? []) as OptionsIndex[];
+            for (const option of options) {
+                const getter = itr.options[option.getMethod] as (name: string) => any;
+                args[option.index] = getter.call(itr.options, option.name);
+            }
+        } else if (itr.isModalSubmit()) {
+            const fields = this.#modalFields(handler);
+            const components = (Reflect.getMetadata(MODAL_COMPONENTS_KEY, handler) ?? []) as ModalComponentData[];
+            for (const field of fields) {
+                switch (field.type) {
+                    case "text_input": args[field.index] = itr.fields.getTextInputValue(field.customId); break;
+                    case "file_upload": args[field.index] = itr.fields.getUploadedFiles(field.customId); break;
+                    case "radio_group": args[field.index] = itr.fields.getRadioGroup(field.customId); break;
+                    case "checkbox": args[field.index] = itr.fields.getCheckbox(field.customId); break;
+                    case "checkbox_group": args[field.index] = itr.fields.getCheckboxGroup(field.customId); break;
+                    case "select_menu": {
+                        const label = components.find(c => c.outerType === "label" && c.component.data.component?.data.custom_id === field.customId) as ModalLabelComponentData;
+                        const methods: Record<string, (customId: string) => any> = {
+                            string_select: itr.fields.getStringSelectValues,
+                            user_select: itr.fields.getSelectedUsers,
+                            role_select: itr.fields.getSelectedRoles,
+                            mentionable_select: itr.fields.getSelectedMentionables,
+                            channel_select: itr.fields.getSelectedChannels
                         };
-                        
-                        const label = modalComponents.find(c => c.outerType == "label" && c.innerType.endsWith("select") && c.component.data.component?.data?.custom_id == fieldIndex.customId) as ModalLabelComponentData;
-
-                        const getMethod = getMethods[label?.innerType];
-
-                        if (!getMethod) throw new TypeError(`Failed to get the select menu values for custom ID ${fieldIndex.customId}. Failed to gather necessary metadata.`);
-
-                        const result = getMethod.bind(itr.fields)(fieldIndex.customId);
-
-                        if (result instanceof Collection) args[arg.index] = result.toJSON();
-                        else args[arg.index] = result;
-
+                        const result = methods[label.innerType].call(itr.fields, field.customId);
+                        args[field.index] = result instanceof Collection ? result.toJSON() : result;
                         break;
-                    case "file_upload":
-                        args[arg.index] = itr.fields.getUploadedFiles(fieldIndex.customId);
-
-                        break;
-                    case "radio_group":
-                        args[arg.index] = itr.fields.getRadioGroup(fieldIndex.customId);
-
-                        break;
-                    case "checkbox":
-                        args[arg.index] = itr.fields.getCheckbox(fieldIndex.customId);
-
-                        break;
-                    case "checkbox_group":
-                        args[arg.index] = itr.fields.getCheckboxGroup(fieldIndex.customId);
-
-                        break;
+                    }
                 }
             }
-        });
+        }
+        return args;
+    }
 
-        // if (runMethod == undefined) throw new TypeError("Failed to get the run method. Did you add the @Run decorator?");
+    #modalFields(handler: Handler): ModalFieldIndex[] {
+        return [
+            ...(Reflect.getMetadata(MODAL_TEXT_INPUT_VALUE_INDEX_KEY, handler) ?? []),
+            ...(Reflect.getMetadata(MODAL_SELECT_MENU_VALUE_INDEX_KEY, handler) ?? []),
+            ...(Reflect.getMetadata(MODAL_FILE_UPLOAD_VALUE_INDEX_KEY, handler) ?? [])
+        ];
+    }
 
-        let cmd = new modal(...args);
+    async #execute(handler: Handler, itr: Interaction, fallback: boolean = false): Promise<void> {
+        const method = Reflect.getMetadata(INTERACTION_RUN_METHOD_KEY, handler) as string | symbol;
+        const instance = new handler(...this.#arguments(handler, itr, fallback));
+        await instance[method]();
+    }
 
-        if (runMethod) {
-            cmd[runMethod]();
+    async #autoHandler(itr: Interaction): Promise<void> {
+        try {
+            if (itr.isChatInputCommand()) {
+                const command = this.#findCommand(itr);
+                const handler = command && this.#resolveChatHandler(command, itr);
+                if (handler) await this.#execute(handler, itr);
+            } else if (itr.isContextMenuCommand()) {
+                const handler = this.#findCommand(itr);
+                if (handler) await this.#execute(handler, itr, true);
+            } else {
+                let type: InteractionType;
+                if (itr.isButton()) type = InteractionType.BUTTON;
+                else if (itr.isAnySelectMenu()) type = InteractionType.SELECT_MENU;
+                else if (itr.isModalSubmit()) type = InteractionType.MODAL_SUBMIT;
+                else return;
+                const handler = this.#componentRegistry.get(this.#componentKey(type, itr.customId));
+                if (handler) await this.#execute(handler, itr, type !== InteractionType.MODAL_SUBMIT);
+            }
+        } catch (error) {
+            this.#logError(error);
+            try {
+                if (itr.isRepliable() && !itr.replied) {
+                    if (itr.deferred) await itr.editReply({ content: "An error occurred while handling this interaction." });
+                    else await itr.reply({ content: "An error occurred while handling this interaction.", flags: MessageFlags.Ephemeral });
+                }
+            } catch (responseError) { this.#logError(responseError); }
         }
     }
 
-    /**
-     * Automatically handles incoming interactions by determining their type (chat input command, context menu command, button interaction, select menu interaction, or modal submit) and routing them to the appropriate handler method. This method is called internally whenever an interaction is created.
-     * @param itr The interaction to handle.
-     * @returns {void}
-     * @internal
-     */
-    #autoHandler(itr: Interaction): void {
-        if (itr.isChatInputCommand()) {
-            this.#chatInputCommandHandler(itr);
-        } else if (itr.isContextMenuCommand()) {
-            this.#contextMenuCommandHandler(itr);
-        } else if (itr.isButton()) {
-            this.#buttonHandler(itr);
-        } else if (itr.isAnySelectMenu()) {
-            this.#selectMenuHandler(itr);
-        } else if (itr.isModalSubmit()) {
-            this.#modalHandler(itr);
-        }
-
-        return;
+    #logError(error: unknown): void {
+        this.#module.logger.error(error instanceof Error ? error.stack ?? error.message : String(error));
     }
 
-    /**
-     * Initializes the Discord application by creating the Discord client, setting up event listeners based on the provided module, and preparing command and component handlers. This method is called internally by the `create()` method after setting the main module and options.
-     * @internal
-     */
-    #init() {
-        const options = Reflect.getMetadata(DICSORD_MODULE_OPTIONS_KEY, this.#moduleFunction) as ModuleOptions;
-        const internalEvents = (Reflect.getMetadata(INTERNAL_EVENTS_KEY, this.#moduleFunction) ?? []) as DiscordModuleEvents[];
-        // const externalEvents = Reflect.getMetadata(DISCORD_MODULE_EXTERNAL_EVENTS_KEY, this.#moduleFunction) as ExternalModuleEvents[];
+    #registerEvents(instance: any, constructor: Handler): void {
+        const events = (Reflect.getMetadata(INTERNAL_EVENTS_KEY, constructor) ?? []) as DiscordModuleEvents[];
+        for (const event of events) {
+            if (typeof instance[event.methodName] !== "function") throw new TypeError(constructor.name + ": invalid event method " + event.methodName);
+            const listener = (...args: any[]) => {
+                try { Promise.resolve(instance[event.methodName](...args)).catch(error => this.#logError(error)); }
+                catch (error) { this.#logError(error); }
+            };
+            this.#client.on(event.eventName, listener);
+            this.#eventBindings.push({ event: event.eventName, listener });
+        }
+    }
 
-        this.#client = new Client(options);
-        this.#module = new this.#moduleFunction(this.#client, this.#appOptions.logger!);
+    #init(): void {
+        const options = Reflect.getMetadata(DICSORD_MODULE_OPTIONS_KEY, this.#moduleFunction) as ModuleOptions | undefined;
+        if (!options) throw new TypeError(this.#moduleFunction.name + ": missing @DiscordModule decorator.");
+        if (options.test?.enable && !options.test.guild) throw new TypeError("Test mode requires a guild ID.");
         this.#moduleOptions = options;
-        this.#commands = [];
+        this.#commands = [...(options.commands ?? [])];
         this.#buttons = [];
         this.#selectMenus = [];
         this.#modals = [];
-
-        const module = this.#module as { [key: string]: any };
-
-        internalEvents.forEach(e => {
-            this.#client.on(e.eventName, (...args: any[]) => module[e.methodName as keyof typeof module](...args));
-        });
-
-        this.#client.on("interactionCreate", (itr) => this.#autoHandler(itr));
-
-        this.#moduleOptions.imports.forEach(module => {
-            const moduleType = Reflect.getMetadata(MODULE_TYPE_KEY, module);
-
-            switch (moduleType) {
-                case ModuleType.COMMAND:
-                    this.#commands.push(...Reflect.getMetadata(COMMAND_MODULE_COMMANDS_KEY, module));
-
-                    break;
-                case ModuleType.MESSAGE_COMPONENT:
-                    const components = Reflect.getMetadata(MESSAGE_COMPONENT_MODULE_COMPONENTS_KEY, module) as (new (...args: any[]) => any)[];
-                    const buttons = components.filter(c => Reflect.getMetadata(INTERACTION_TYPE_KEY, c) == InteractionType.BUTTON);
-                    const selectMenus = components.filter(c => Reflect.getMetadata(INTERACTION_TYPE_KEY, c) == InteractionType.SELECT_MENU);
-                    const modals = components.filter(c => Reflect.getMetadata(INTERACTION_TYPE_KEY, c) == InteractionType.MODAL_SUBMIT);
-
-                    this.#buttons.push(...buttons);
-                    this.#selectMenus.push(...selectMenus);
-                    this.#modals.push(...modals);
-
-                    break;
+        const components: Handler[] = [...(options.components ?? [])];
+        const eventModules: Handler[] = [];
+        const listeners: Handler[] = [...(options.listeners ?? [])];
+        for (const module of options.imports) {
+            switch (Reflect.getMetadata(MODULE_TYPE_KEY, module)) {
+                case ModuleType.COMMAND: this.#commands.push(...(Reflect.getMetadata(COMMAND_MODULE_COMMANDS_KEY, module) ?? [])); break;
+                case ModuleType.MESSAGE_COMPONENT: components.push(...(Reflect.getMetadata(MESSAGE_COMPONENT_MODULE_COMPONENTS_KEY, module) ?? [])); break;
                 case ModuleType.EVENT:
-                    const moduleEvents = (Reflect.getMetadata(INTERNAL_EVENTS_KEY, module) ?? []) as DiscordModuleEvents[];
+                    eventModules.push(module);
+                    listeners.push(...(Reflect.getMetadata(EVENT_MODULE_LISTENERS_KEY, module) ?? []));
+                    break;
+                default: throw new TypeError(module.name + ": invalid imported module.");
+            }
+        }
+        for (const command of this.#commands) this.#registerCommand(command);
+        for (const component of components) this.#registerComponent(component);
+        this.#client = new Client(options);
+        this.#module = new this.#moduleFunction(this.#client, this.#appOptions.logger!);
+        this.#registerEvents(this.#module, this.#moduleFunction);
+        for (const module of eventModules) this.#registerEvents(new module(this.#client, this.#appOptions.logger!), module);
+        for (const listener of listeners) this.#registerEvents(new listener(this.#client, this.#appOptions.logger!), listener);
+        this.#client.on("interactionCreate", itr => this.#autoHandler(itr));
+    }
 
-                    const moduleInstance = new module(this.#client, this.#appOptions.logger!) as { [key: string]: any };
+    #registerCommand(command: Handler): void {
+        const type = Reflect.getMetadata(INTERACTION_TYPE_KEY, command);
+        if (type !== InteractionType.CHAT_INPUT_COMMAND && type !== InteractionType.CONTEXT_MENU_COMMAND) throw new TypeError(command.name + ": missing command decorator.");
+        const name = Reflect.getMetadata(COMMAND_NAME_KEY, command);
+        const guild = Reflect.getMetadata(COMMAND_PRIVATE_KEY, command) ? Reflect.getMetadata(COMMAND_PRIVATE_GUILD_KEY, command) : "global";
+        if (!guild) throw new TypeError(command.name + ": private command requires a guild ID.");
+        const contextType = type === InteractionType.CONTEXT_MENU_COMMAND ? Reflect.getMetadata(CONTEXT_MENU_TYPE_KEY, command) : 0;
+        const key = this.#commandKey(type, name, guild, contextType);
+        if (this.#commandRegistry.has(key)) throw new TypeError("Duplicate command: " + name + " in " + guild);
+        const children = [
+            ...(Reflect.getMetadata(COMMAND_SUBCOMMANDS_KEY, command) ?? []),
+            ...Object.values(Reflect.getMetadata(COMMAND_SUBCOMMAND_GROUPS_KEY, command) ?? {}).flat()
+        ] as Handler[];
+        if (children.length === 0) this.#validateHandler(command);
+        else for (const child of children) this.#validateHandler(child);
+        if (type === InteractionType.CHAT_INPUT_COMMAND) this.#mapSlashCommand(name, Reflect.getMetadata(COMMAND_DESCRIPTION_KEY, command), Reflect.getMetadata(COMMAND_OPTIONS_KEY, command));
+        else this.#mapContextMenuCommand(name, contextType);
+        this.#commandRegistry.set(key, command);
+    }
 
-                    moduleEvents.forEach(e => {
+    #registerComponent(component: Handler): void {
+        const type = Reflect.getMetadata(INTERACTION_TYPE_KEY, component);
+        const keys = new Map([
+            [InteractionType.BUTTON, BUTTON_OPTIONS_KEY],
+            [InteractionType.SELECT_MENU, SELECT_MENU_OPTIONS_KEY],
+            [InteractionType.MODAL_SUBMIT, MODAL_OPTIONS_KEY]
+        ]);
+        const metadataKey = keys.get(type);
+        const options = metadataKey && Reflect.getMetadata(metadataKey, component);
+        if (!options) throw new TypeError(component.name + ": missing component decorator.");
+        // Link and premium buttons are rendered by Discord and have no interaction handler.
+        if (type === InteractionType.BUTTON && options.customId === undefined) return;
+        if (typeof options.customId !== "string" || options.customId.length === 0 || options.customId.length > 100) throw new TypeError(component.name + ": custom ID must contain 1-100 characters.");
+        this.#validateHandler(component);
+        const key = this.#componentKey(type, options.customId);
+        if (this.#componentRegistry.has(key)) throw new TypeError("Duplicate component custom ID: " + options.customId);
+        this.#componentRegistry.set(key, component);
+        if (type === InteractionType.BUTTON) this.#buttons.push(component);
+        else if (type === InteractionType.SELECT_MENU) this.#selectMenus.push(component);
+        else this.#modals.push(component);
+    }
 
-                        this.#client.on(e.eventName, (...args: any[]) => moduleInstance[e.methodName as keyof typeof moduleInstance](...args));
-                    });
-
-                    const listeners = (Reflect.getMetadata(EVENT_MODULE_LISTENERS_KEY, module) ?? []) as (new (...args: any[]) => Listener)[];
-
-                    listeners.forEach(listener => {
-                        const listenerInstance = new listener(this.#client, this.#appOptions.logger!) as { [key: string]: any };
-
-                        const listenerEvents = (Reflect.getMetadata(INTERNAL_EVENTS_KEY, listener) ?? []) as DiscordModuleEvents[];
-
-                        listenerEvents.forEach(e => {
-                            this.#client.on(e.eventName, (...args: any[]) => listenerInstance[e.methodName as keyof typeof listenerInstance](...args));
-                        });
-                    });
-            };
-        });
+    #validateHandler(handler: Handler): void {
+        const method = Reflect.getMetadata(INTERACTION_RUN_METHOD_KEY, handler);
+        if (method === undefined || typeof handler.prototype[method] !== "function") throw new TypeError(handler.name + ": missing or invalid @Run method.");
+        const indexes = new Set<number>();
+        const interactionIndex = Reflect.getMetadata(INTERACTION_PARAMETER_INDEX_KEY, handler);
+        const addIndex = (index: number) => {
+            if (!Number.isInteger(index) || index < 0 || indexes.has(index)) throw new TypeError(handler.name + ": duplicate or invalid injection index " + index);
+            indexes.add(index);
+        };
+        if (interactionIndex !== undefined) addIndex(interactionIndex);
+        const options = (Reflect.getMetadata(OPTIONS_PARAMETER_INDEX_KEY, handler) ?? []) as OptionsIndex[];
+        const definitions = Reflect.getMetadata(COMMAND_OPTIONS_KEY, handler) ?? [];
+        for (const option of options) {
+            addIndex(option.index);
+            if (!definitions.some((definition: any) => definition.name === option.name)) throw new TypeError(handler.name + ": unknown option injection " + option.name);
+        }
+        const fields = this.#modalFields(handler);
+        const components = (Reflect.getMetadata(MODAL_COMPONENTS_KEY, handler) ?? []) as ModalComponentData[];
+        const fieldIds = new Set<string>();
+        for (const component of components) {
+            if (component.outerType !== "label") continue;
+            const id = component.component.data.component?.data.custom_id;
+            if (id && fieldIds.has(id)) throw new TypeError(handler.name + ": duplicate modal field " + id);
+            if (id) fieldIds.add(id);
+        }
+        for (const field of fields) {
+            addIndex(field.index);
+            const component = components.find(c => c.outerType === "label" && c.component.data.component?.data.custom_id === field.customId) as ModalLabelComponentData | undefined;
+            const expected = field.type === "select_menu" ? component?.innerType.endsWith("_select") : component?.innerType === field.type;
+            if (!expected) throw new TypeError(handler.name + ": invalid modal field injection " + field.customId);
+        }
     }
 
     #setModule(discordModule: typeof BaseDiscordModule) {
@@ -536,7 +469,7 @@ export class DiscordApp {
         
         Reflect.set(data, "options", [ ...requiredOptions, ...options.filter(o => !o.required) ]);
 
-        this.#module.logger.info(`├─ Mapped slash command ${name}. (${(Date.now() - this.#loadStartTimestamp)}ms)`);
+        this.#appOptions.logger!.info(`├─ Mapped slash command ${name}. (${(Date.now() - this.#loadStartTimestamp)}ms)`);
 
         return data.toJSON();
     }
@@ -548,7 +481,7 @@ export class DiscordApp {
         
         if (integrationTypes.length > 0) data.setIntegrationTypes(integrationTypes);
 
-        this.#module.logger.info(`├─ Mapped context command ${name}. (${(Date.now() - this.#loadStartTimestamp)}ms)`);
+        this.#appOptions.logger!.info(`├─ Mapped context command ${name}. (${(Date.now() - this.#loadStartTimestamp)}ms)`);
         
         return data.toJSON();
     }
@@ -572,8 +505,6 @@ export class DiscordApp {
      * ```
      */
     static create(discordModule: typeof BaseDiscordModule, options: DiscordAppOptions = {}) {
-        a1 = true;
-
         const app = new DiscordApp();
 
         app.#setModule(discordModule);
