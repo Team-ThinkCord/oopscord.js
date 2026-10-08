@@ -1,10 +1,11 @@
 import { AutocompleteInteraction, AnySelectMenuInteraction, ButtonInteraction, ChatInputCommandInteraction, Client, ClientEvents, Collection, ContextMenuCommandBuilder, ContextMenuCommandInteraction, ContextMenuCommandType, Interaction, LabelBuilder, ModalSubmitInteraction, MessageFlags, REST, SlashCommandBuilder } from "discord.js";
 import { APIApplicationCommandOption, ApplicationIntegrationType, RESTPostAPIApplicationCommandsJSONBody, Routes } from "discord-api-types/v10";
 import { DiscordModuleEvents,  ModuleOptions } from "./decorators/DiscordModuleDecorator";
-import { AUTOCOMPLETE_METHODS_KEY, CUSTOM_ID_PATTERN_KEY, CUSTOM_ID_PARAMETER_INDEX_KEY, COMMAND_DESCRIPTION_KEY, COMMAND_NAME_KEY, COMMAND_PRIVATE_KEY, DICSORD_MODULE_OPTIONS_KEY, INTERNAL_EVENTS_KEY, INTERACTION_TYPE_KEY, COMMAND_OPTIONS_KEY, COMMAND_PRIVATE_GUILD_KEY, INTERACTION_RUN_METHOD_KEY, OPTIONS_PARAMETER_INDEX_KEY, INTERACTION_PARAMETER_INDEX_KEY, COMMAND_SUBCOMMAND_GROUPS_KEY, COMMAND_SUBCOMMANDS_KEY, MODULE_TYPE_KEY, ModuleType, COMMAND_MODULE_COMMANDS_KEY, MESSAGE_COMPONENT_MODULE_COMPONENTS_KEY, BUTTON_OPTIONS_KEY, SELECT_MENU_OPTIONS_KEY, MODAL_OPTIONS_KEY, MODAL_TEXT_INPUT_VALUE_INDEX_KEY, CONTEXT_MENU_TYPE_KEY, INTERACTION_INTEGRATION_TYPES_KEY, MODAL_SELECT_MENU_VALUE_INDEX_KEY, MODAL_FILE_UPLOAD_VALUE_INDEX_KEY, MODAL_COMPONENTS_KEY, EVENT_MODULE_LISTENERS_KEY } from "./decorators/Constants";
+import { AUTOCOMPLETE_METHODS_KEY, CUSTOM_ID_PATTERN_KEY, CUSTOM_ID_PARAMETER_INDEX_KEY, INTERACTION_GUARDS_KEY, INTERACTION_COOLDOWN_KEY, COMMAND_DESCRIPTION_KEY, COMMAND_NAME_KEY, COMMAND_PRIVATE_KEY, DICSORD_MODULE_OPTIONS_KEY, INTERNAL_EVENTS_KEY, INTERACTION_TYPE_KEY, COMMAND_OPTIONS_KEY, COMMAND_PRIVATE_GUILD_KEY, INTERACTION_RUN_METHOD_KEY, OPTIONS_PARAMETER_INDEX_KEY, INTERACTION_PARAMETER_INDEX_KEY, COMMAND_SUBCOMMAND_GROUPS_KEY, COMMAND_SUBCOMMANDS_KEY, MODULE_TYPE_KEY, ModuleType, COMMAND_MODULE_COMMANDS_KEY, MESSAGE_COMPONENT_MODULE_COMPONENTS_KEY, BUTTON_OPTIONS_KEY, SELECT_MENU_OPTIONS_KEY, MODAL_OPTIONS_KEY, MODAL_TEXT_INPUT_VALUE_INDEX_KEY, CONTEXT_MENU_TYPE_KEY, INTERACTION_INTEGRATION_TYPES_KEY, MODAL_SELECT_MENU_VALUE_INDEX_KEY, MODAL_FILE_UPLOAD_VALUE_INDEX_KEY, MODAL_COMPONENTS_KEY, EVENT_MODULE_LISTENERS_KEY } from "./decorators/Constants";
 import { InteractionType, SlashCommandOptions } from "./Constants";
 import { ContextMenuOptions, OptionsIndex } from "./decorators/CommandDecorator";
 import { FieldIndex, ModalComponentData, ModalFieldIndex, ModalLabelComponentData, Plugin } from ".";
+import { CooldownOptions, InteractionGuard } from "./decorators/ExecutionDecorator";
 import { Util } from "../utils/Util";
 import { compileCustomId, CustomIdRoute, customIdRoutesOverlap } from "../utils/CustomId";
 
@@ -116,6 +117,7 @@ export class DiscordApp {
     #selectMenus!: (new (...args: any[]) => any)[];
     #modals!: (new (...args: any[]) => any)[];
     #loadStartTimestamp!: number;
+    #cooldowns = new Map<Handler, Map<string, number>>();
     #commandRegistry = new Map<string, Handler>();
     #componentRegistry = new Map<string, Handler>();
     #componentPatterns = new Map<InteractionType, { handler: Handler, route: CustomIdRoute }[]>();
@@ -263,7 +265,50 @@ export class DiscordApp {
         ];
     }
 
-    async #execute(handler: Handler, itr: Interaction, fallback: boolean = false, parameters: Record<string, string> = {}): Promise<void> {
+    async #deny(itr: Interaction, content: string): Promise<void> {
+        if (itr.isAutocomplete()) {
+            if (!itr.responded) await itr.respond([]);
+        } else if (itr.isRepliable() && !itr.replied) {
+            if (itr.deferred) await itr.editReply({ content });
+            else await itr.reply({ content, flags: MessageFlags.Ephemeral });
+        }
+    }
+
+    async #checkPolicies(handler: Handler, itr: Interaction, parameters: Record<string, string>, parents: Handler[] = [], useCooldown: boolean = true): Promise<boolean> {
+        const handlers = [...new Set([...parents, handler])];
+        for (const current of handlers) {
+            const guards = (Reflect.getMetadata(INTERACTION_GUARDS_KEY, current) ?? []) as InteractionGuard[];
+            for (const guard of guards) {
+                if (!await guard({ interaction: itr, handler, parameters, logger: this.#module.logger })) {
+                    await this.#deny(itr, "You cannot use this interaction.");
+                    return false;
+                }
+            }
+        }
+        if (!useCooldown) return true;
+        const now = Date.now();
+        const reservations: { handler: Handler, key: string, expiry: number }[] = [];
+        for (const current of handlers) {
+            const cooldown = Reflect.getMetadata(INTERACTION_COOLDOWN_KEY, current) as CooldownOptions | undefined;
+            if (!cooldown) continue;
+            const entries = this.#cooldowns.get(current) ?? new Map<string, number>();
+            for (const [key, expiry] of entries) if (expiry <= now) entries.delete(key);
+            const key = cooldown.scope === "global" ? "global" : cooldown.scope === "guild" ? itr.guildId ?? "dm:" + itr.user.id : itr.user.id;
+            const expiry = entries.get(key) ?? 0;
+            if (expiry > now) {
+                await this.#deny(itr, "Try again in " + Math.ceil((expiry - now) / 1000) + " seconds.");
+                return false;
+            }
+            this.#cooldowns.set(current, entries);
+            reservations.push({ handler: current, key, expiry: now + cooldown.duration });
+        }
+        // Reserve all scopes together before execution, including simultaneous dispatches.
+        for (const reservation of reservations) this.#cooldowns.get(reservation.handler)!.set(reservation.key, reservation.expiry);
+        return true;
+    }
+
+    async #execute(handler: Handler, itr: Interaction, fallback: boolean = false, parameters: Record<string, string> = {}, parents: Handler[] = []): Promise<void> {
+        if (!await this.#checkPolicies(handler, itr, parameters, parents)) return;
         const method = Reflect.getMetadata(INTERACTION_RUN_METHOD_KEY, handler) as string | symbol;
         const instance = new handler(...this.#arguments(handler, itr, fallback, parameters));
         await instance[method]();
@@ -277,13 +322,14 @@ export class DiscordApp {
                 const optionName = itr.options.getFocused(true).name;
                 const method = handler && Reflect.getMetadata(AUTOCOMPLETE_METHODS_KEY, handler)?.[optionName];
                 if (!handler || method === undefined) { await itr.respond([]); return; }
+                if (!await this.#checkPolicies(handler, itr, {}, command ? [command] : [], false)) return;
                 const instance = new handler(...this.#arguments(handler, itr, true));
                 const choices = await instance[method]();
                 if (!itr.responded) await itr.respond(choices ?? []);
             } else if (itr.isChatInputCommand()) {
                 const command = this.#findCommand(itr);
                 const handler = command && this.#resolveChatHandler(command, itr);
-                if (handler) await this.#execute(handler, itr);
+                if (handler) await this.#execute(handler, itr, false, {}, command ? [command] : []);
             } else if (itr.isContextMenuCommand()) {
                 const handler = this.#findCommand(itr);
                 if (handler) await this.#execute(handler, itr, true);

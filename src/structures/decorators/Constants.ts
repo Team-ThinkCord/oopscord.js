@@ -8,6 +8,8 @@ export const INTERACTION_RUN_METHOD_KEY = Symbol("run_method");
 export const AUTOCOMPLETE_METHODS_KEY = Symbol("autocomplete_methods");
 export const CUSTOM_ID_PATTERN_KEY = Symbol("custom_id_pattern");
 export const CUSTOM_ID_PARAMETER_INDEX_KEY = Symbol("custom_id_parameter_index");
+export const INTERACTION_GUARDS_KEY = Symbol("interaction_guards");
+export const INTERACTION_COOLDOWN_KEY = Symbol("interaction_cooldown");
 export const INTERACTION_PARAMETER_INDEX_KEY = Symbol("interaction_parameter_index");
 export const INTERACTION_TYPE_KEY = Symbol("type");
 
