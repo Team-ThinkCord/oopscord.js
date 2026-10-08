@@ -1,6 +1,6 @@
 import { ButtonStyle, Client } from "discord.js";
 import { describe, expect, it, vi } from "vitest";
-import { Button, Plugin, Run } from "../src";
+import { Button, Cooldown, Plugin, Run } from "../src";
 import { createApp, interaction } from "./helpers";
 
 function handler(callback: () => unknown) {
@@ -11,6 +11,20 @@ function handler(callback: () => unknown) {
 }
 
 describe("plugin lifecycle", () => {
+    it("does not consume cooldown when a before hook rejects a request", async () => {
+        const called = vi.fn();
+        const Example = handler(called);
+        Cooldown(60_000)(Example);
+        const onBeforeInteraction = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
+        const { app, client } = createApp([], [Example], [], {}, { plugins: [{ onBeforeInteraction }] });
+        const reply = vi.fn().mockResolvedValue(undefined);
+        client.emit("interactionCreate", interaction("button", { customId: "example", reply }));
+        await vi.waitFor(() => expect(reply).toHaveBeenCalledOnce());
+        client.emit("interactionCreate", interaction("button", { customId: "example", reply }));
+        await vi.waitFor(() => expect(called).toHaveBeenCalledOnce());
+        await app.stop();
+    });
+
     it("initializes once and surrounds execution with awaited hooks", async () => {
         const order: string[] = [];
         class ExamplePlugin extends Plugin {

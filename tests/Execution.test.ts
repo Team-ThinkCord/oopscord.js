@@ -43,7 +43,7 @@ describe("execution policies", () => {
         button(Example); Cooldown(1000)(Example);
         const { client } = createApp([], [Example]);
         await dispatch(client, "first");
-        expect(await dispatch(client, "first")).toHaveBeenCalledWith(expect.objectContaining({ content: "Try again in 1 seconds." }));
+        expect(await dispatch(client, "first")).toHaveBeenCalledWith(expect.objectContaining({ content: "Try again in 1 second." }));
         await dispatch(client, "second");
         expect(called).toHaveBeenCalledTimes(2);
         clock.mockReturnValue(2001);

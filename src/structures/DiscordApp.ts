@@ -1,10 +1,10 @@
-import { AutocompleteInteraction, AnySelectMenuInteraction, ButtonInteraction, ChatInputCommandInteraction, Client, ClientEvents, Collection, ContextMenuCommandBuilder, ContextMenuCommandInteraction, ContextMenuCommandType, Interaction, LabelBuilder, ModalSubmitInteraction, MessageFlags, REST, SlashCommandBuilder } from "discord.js";
+import { AutocompleteInteraction, ChatInputCommandInteraction, Client, ClientEvents, Collection, ContextMenuCommandBuilder, ContextMenuCommandInteraction, ContextMenuCommandType, Interaction, MessageFlags, REST, SlashCommandBuilder } from "discord.js";
 import { APIApplicationCommandOption, ApplicationIntegrationType, RESTPostAPIApplicationCommandsJSONBody, Routes } from "discord-api-types/v10";
-import { DiscordModuleEvents,  ModuleOptions } from "./decorators/DiscordModuleDecorator";
+import { DiscordModuleEvents, ModuleOptions } from "./decorators/DiscordModuleDecorator";
 import { AUTOCOMPLETE_METHODS_KEY, CUSTOM_ID_PATTERN_KEY, CUSTOM_ID_PARAMETER_INDEX_KEY, INTERACTION_GUARDS_KEY, INTERACTION_COOLDOWN_KEY, COMMAND_DESCRIPTION_KEY, COMMAND_NAME_KEY, COMMAND_PRIVATE_KEY, DICSORD_MODULE_OPTIONS_KEY, INTERNAL_EVENTS_KEY, INTERACTION_TYPE_KEY, COMMAND_OPTIONS_KEY, COMMAND_PRIVATE_GUILD_KEY, INTERACTION_RUN_METHOD_KEY, OPTIONS_PARAMETER_INDEX_KEY, INTERACTION_PARAMETER_INDEX_KEY, COMMAND_SUBCOMMAND_GROUPS_KEY, COMMAND_SUBCOMMANDS_KEY, MODULE_TYPE_KEY, ModuleType, COMMAND_MODULE_COMMANDS_KEY, MESSAGE_COMPONENT_MODULE_COMPONENTS_KEY, BUTTON_OPTIONS_KEY, SELECT_MENU_OPTIONS_KEY, MODAL_OPTIONS_KEY, MODAL_TEXT_INPUT_VALUE_INDEX_KEY, CONTEXT_MENU_TYPE_KEY, INTERACTION_INTEGRATION_TYPES_KEY, MODAL_SELECT_MENU_VALUE_INDEX_KEY, MODAL_FILE_UPLOAD_VALUE_INDEX_KEY, MODAL_COMPONENTS_KEY, EVENT_MODULE_LISTENERS_KEY } from "./decorators/Constants";
 import { InteractionType, SlashCommandOptions } from "./Constants";
-import { ContextMenuOptions, OptionsIndex } from "./decorators/CommandDecorator";
-import { FieldIndex, ModalComponentData, ModalFieldIndex, ModalLabelComponentData, Plugin, PluginContext, PluginInteractionContext } from ".";
+import { OptionsIndex } from "./decorators/CommandDecorator";
+import { ModalComponentData, ModalFieldIndex, ModalLabelComponentData, Plugin, PluginContext, PluginInteractionContext } from ".";
 import { CooldownOptions, InteractionGuard } from "./decorators/ExecutionDecorator";
 import { Util } from "../utils/Util";
 import { compileCustomId, CustomIdRoute, customIdRoutesOverlap } from "../utils/CustomId";
@@ -114,10 +114,6 @@ export class DiscordApp {
     #appOptions!: DiscordAppOptions;
     #moduleOptions!: ModuleOptions;
     #commands!: (new (...args: any[]) => any)[];
-    #buttons!: (new (...args: any[]) => any)[];
-    #selectMenus!: (new (...args: any[]) => any)[];
-    #modals!: (new (...args: any[]) => any)[];
-    #loadStartTimestamp!: number;
     #initialization?: Promise<void>;
     #initializedPlugins: Plugin[] = [];
     #stopPromise?: Promise<void>;
@@ -133,8 +129,6 @@ export class DiscordApp {
     #eventBindings: { event: keyof ClientEvents, listener: (...args: any[]) => void }[] = [];
 
     private constructor() {
-        this.#loadStartTimestamp = Date.now();
-
         this.#rest = new REST({ version: "10" });
     }
 
@@ -337,7 +331,7 @@ export class DiscordApp {
         }
     }
 
-    async #checkPolicies(handler: Handler, itr: Interaction, parameters: Record<string, string>, parents: Handler[] = [], useCooldown: boolean = true): Promise<boolean> {
+    async #checkGuards(handler: Handler, itr: Interaction, parameters: Record<string, string>, parents: Handler[] = []): Promise<boolean> {
         const handlers = [...new Set([...parents, handler])];
         for (const current of handlers) {
             const guards = (Reflect.getMetadata(INTERACTION_GUARDS_KEY, current) ?? []) as InteractionGuard[];
@@ -348,7 +342,11 @@ export class DiscordApp {
                 }
             }
         }
-        if (!useCooldown) return true;
+        return true;
+    }
+
+    async #checkCooldowns(handler: Handler, itr: Interaction, parents: Handler[]): Promise<boolean> {
+        const handlers = [...new Set([...parents, handler])];
         const now = Date.now();
         const reservations: { handler: Handler, key: string, expiry: number }[] = [];
         for (const current of handlers) {
@@ -359,7 +357,8 @@ export class DiscordApp {
             const key = cooldown.scope === "global" ? "global" : cooldown.scope === "guild" ? itr.guildId ?? "dm:" + itr.user.id : itr.user.id;
             const expiry = entries.get(key) ?? 0;
             if (expiry > now) {
-                await this.#deny(itr, "Try again in " + Math.ceil((expiry - now) / 1000) + " seconds.");
+                const seconds = Math.ceil((expiry - now) / 1000);
+                await this.#deny(itr, "Try again in " + seconds + (seconds === 1 ? " second." : " seconds."));
                 return false;
             }
             this.#cooldowns.set(current, entries);
@@ -371,7 +370,7 @@ export class DiscordApp {
     }
 
     async #execute(handler: Handler, itr: Interaction, fallback: boolean = false, parameters: Record<string, string> = {}, parents: Handler[] = [], methodOverride?: string | symbol, useCooldown: boolean = true): Promise<any> {
-        if (!await this.#checkPolicies(handler, itr, parameters, parents, useCooldown)) return;
+        if (!await this.#checkGuards(handler, itr, parameters, parents)) return;
         const context: PluginInteractionContext = { ...this.#pluginContext(), interaction: itr, handler, parameters };
         for (const plugin of this.#initializedPlugins) {
             if (await plugin.onBeforeInteraction?.(context) === false) {
@@ -379,6 +378,7 @@ export class DiscordApp {
                 return;
             }
         }
+        if (useCooldown && !await this.#checkCooldowns(handler, itr, parents)) return;
         const method = methodOverride ?? Reflect.getMetadata(INTERACTION_RUN_METHOD_KEY, handler) as string | symbol;
         const instance = new handler(...this.#arguments(handler, itr, fallback, parameters));
         context.result = await instance[method]();
@@ -458,9 +458,6 @@ export class DiscordApp {
         if (options.test?.enable && !options.test.guild) throw new TypeError("Test mode requires a guild ID.");
         this.#moduleOptions = options;
         this.#commands = [...(options.commands ?? [])];
-        this.#buttons = [];
-        this.#selectMenus = [];
-        this.#modals = [];
         const components: Handler[] = [...(options.components ?? [])];
         const eventModules: Handler[] = [];
         const listeners: Handler[] = [...(options.listeners ?? [])];
@@ -537,9 +534,6 @@ export class DiscordApp {
             if (this.#componentRegistry.has(key)) throw new TypeError("Duplicate component custom ID: " + options.customId);
             this.#componentRegistry.set(key, component);
         }
-        if (type === InteractionType.BUTTON) this.#buttons.push(component);
-        else if (type === InteractionType.SELECT_MENU) this.#selectMenus.push(component);
-        else this.#modals.push(component);
     }
 
     #validateHandler(handler: Handler): void {
