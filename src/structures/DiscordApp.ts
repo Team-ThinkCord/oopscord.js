@@ -1,5 +1,5 @@
 import { AnySelectMenuInteraction, ButtonInteraction, ChatInputCommandInteraction, Client, ClientEvents, Collection, ContextMenuCommandBuilder, ContextMenuCommandInteraction, ContextMenuCommandType, Interaction, LabelBuilder, ModalSubmitInteraction, MessageFlags, REST, SlashCommandBuilder } from "discord.js";
-import { ApplicationIntegrationType, RESTPostAPIApplicationCommandsJSONBody, Routes } from "discord-api-types/v10";
+import { APIApplicationCommandOption, ApplicationIntegrationType, RESTPostAPIApplicationCommandsJSONBody, Routes } from "discord-api-types/v10";
 import { DiscordModuleEvents,  ModuleOptions } from "./decorators/DiscordModuleDecorator";
 import { COMMAND_DESCRIPTION_KEY, COMMAND_NAME_KEY, COMMAND_PRIVATE_KEY, DICSORD_MODULE_OPTIONS_KEY, INTERNAL_EVENTS_KEY, INTERACTION_TYPE_KEY, COMMAND_OPTIONS_KEY, COMMAND_PRIVATE_GUILD_KEY, INTERACTION_RUN_METHOD_KEY, OPTIONS_PARAMETER_INDEX_KEY, INTERACTION_PARAMETER_INDEX_KEY, COMMAND_SUBCOMMAND_GROUPS_KEY, COMMAND_SUBCOMMANDS_KEY, MODULE_TYPE_KEY, ModuleType, COMMAND_MODULE_COMMANDS_KEY, MESSAGE_COMPONENT_MODULE_COMPONENTS_KEY, BUTTON_OPTIONS_KEY, SELECT_MENU_OPTIONS_KEY, MODAL_OPTIONS_KEY, MODAL_TEXT_INPUT_VALUE_INDEX_KEY, CONTEXT_MENU_TYPE_KEY, INTERACTION_INTEGRATION_TYPES_KEY, MODAL_SELECT_MENU_VALUE_INDEX_KEY, MODAL_FILE_UPLOAD_VALUE_INDEX_KEY, MODAL_COMPONENTS_KEY, EVENT_MODULE_LISTENERS_KEY } from "./decorators/Constants";
 import { InteractionType, SlashCommandOptions } from "./Constants";
@@ -24,6 +24,12 @@ export interface Logger {
 export interface DiscordAppOptions {
     logger?: Logger;
     plugins?: Plugin[]
+}
+
+/** Command JSON grouped by deployment scope, suitable for inspecting before deployment. */
+export interface CommandManifest {
+    global: RESTPostAPIApplicationCommandsJSONBody[];
+    guilds: Record<string, RESTPostAPIApplicationCommandsJSONBody[]>;
 }
 
 const defaultDiscordAppOptions: DiscordAppOptions = {
@@ -120,98 +126,53 @@ export class DiscordApp {
         this.#rest = new REST({ version: "10" });
     }
 
-    /**
-     * Logs in to Discord and deploys the commands. This method must be called after creating the application with `DiscordApp.create()`.
-     * @see {@link DiscordApp.create}
-     */
-    async login() {
-        const commands = this.#commands.filter(i => Reflect.getMetadata(INTERACTION_TYPE_KEY, i) == InteractionType.CHAT_INPUT_COMMAND || Reflect.getMetadata(INTERACTION_TYPE_KEY, i) == InteractionType.CONTEXT_MENU_COMMAND);
-        const privateCommands = commands.filter(c => Reflect.getMetadata(COMMAND_PRIVATE_KEY, c));
-        const globalCommands = commands.filter(c => !Reflect.getMetadata(COMMAND_PRIVATE_KEY, c));
-
-        this.#module.logger.info(`Found ${commands.length} command(s) in total, ${globalCommands.length} global command(s) and ${privateCommands.length} private command(s). (${(Date.now() - this.#loadStartTimestamp)}ms)`);
-
-        this.#module.logger.info("Mapping global commands...");
-
-        // Prepare global commands
-        const apiGlobalCommands: RESTPostAPIApplicationCommandsJSONBody[] = globalCommands.map(c => {
-            const type = Reflect.getMetadata(INTERACTION_TYPE_KEY, c);
-            const integrationTypes = Reflect.getMetadata(INTERACTION_INTEGRATION_TYPES_KEY, c);
-
-            if (type == InteractionType.CHAT_INPUT_COMMAND) return this.#mapSlashCommand(Reflect.getMetadata(COMMAND_NAME_KEY, c), Reflect.getMetadata(COMMAND_DESCRIPTION_KEY, c), Reflect.getMetadata(COMMAND_OPTIONS_KEY, c), integrationTypes)
-            else return this.#mapContextMenuCommand(Reflect.getMetadata(COMMAND_NAME_KEY, c), Reflect.getMetadata(CONTEXT_MENU_TYPE_KEY, c), integrationTypes);
-        });
-
-        this.#module.logger.info(`└─ Mapped ${apiGlobalCommands.length} global command(s). (${(Date.now() - this.#loadStartTimestamp)}ms)`);
-
-        this.#module.logger.info("Mapping private commands...");
-
-        // Prepare private commands
-        const apiPrivateCommands: { [guildId: string]: RESTPostAPIApplicationCommandsJSONBody[] } = {}
-
-        privateCommands.forEach(c => {
-            const guildId: string = Reflect.getMetadata(COMMAND_PRIVATE_GUILD_KEY, c);
-
-            const type = Reflect.getMetadata(INTERACTION_TYPE_KEY, c);
-            const integrationTypes = Reflect.getMetadata(INTERACTION_INTEGRATION_TYPES_KEY, c);
-
-            let data: RESTPostAPIApplicationCommandsJSONBody;
-
-            if (type == InteractionType.CHAT_INPUT_COMMAND) data = this.#mapSlashCommand(Reflect.getMetadata(COMMAND_NAME_KEY, c), Reflect.getMetadata(COMMAND_DESCRIPTION_KEY, c), Reflect.getMetadata(COMMAND_OPTIONS_KEY, c), integrationTypes)
-            else data = this.#mapContextMenuCommand(Reflect.getMetadata(COMMAND_NAME_KEY, c), Reflect.getMetadata(CONTEXT_MENU_TYPE_KEY, c), integrationTypes);
-
-            if (!Array.isArray(apiPrivateCommands[guildId])) apiPrivateCommands[guildId] = [];
-
-            apiPrivateCommands[guildId].push(data);
-        });
-
-        const wholePrivateCommands = Object.values(apiPrivateCommands).flat();
-
-        this.#module.logger.info(`└─ Mapped ${Object.keys(apiPrivateCommands).length} guild(s) with ${wholePrivateCommands.length} private command(s). (${(Date.now() - this.#loadStartTimestamp)}ms)`);
-
+    /** Logs in and deploys commands by default. Pass false to manage deployment separately. */
+    async login(options: { deployCommands?: boolean } = {}): Promise<void> {
         this.#rest.setToken(this.#moduleOptions.token);
-
-        this.#module.logger.info("Logging in...");
-
         await this.#client.login(this.#moduleOptions.token);
+        this.#module.logger.info("Successfully logged in.");
+        if (options.deployCommands !== false) await this.deployCommands();
+    }
 
-        this.#module.logger.info(`Successfully logged in. (${(Date.now() - this.#loadStartTimestamp)}ms)`);
-
-        try {
-            this.#module.logger.info("Deploying commands...");
-
-            if (this.#moduleOptions.test!.enable) {
-                await this.#rest.put(
-                    Routes.applicationGuildCommands(this.#client.user!.id, this.#moduleOptions.test!.guild!),
-                    { body: apiGlobalCommands }
-                );
-
-                this.#module.logger.info(`├─ Successfully registered global commands, in test guild ${this.#moduleOptions.test!.guild}. (${(Date.now() - this.#loadStartTimestamp)}ms)`);
-            } else {
-                await this.#rest.put(
-                    Routes.applicationCommands(this.#client.user!.id),
-                    { body: apiGlobalCommands }
-                );
-
-                this.#module.logger.info(`├─ Successfully registered global commands. (${(Date.now() - this.#loadStartTimestamp)}ms)`);
-            }
-
-            for (const guildId in apiPrivateCommands) {
-                await this.#rest.put(
-                    Routes.applicationGuildCommands(this.#client.user!.id, guildId),
-                    { body: apiPrivateCommands[guildId] }
-                );
-
-                this.#module.logger.info(`├─ Successfully registered private commands in ${guildId}. (${(Date.now() - this.#loadStartTimestamp)}ms)`);
-            }
-
-            this.#module.logger.info("└─ Successfully deployed all commands.");
-        } catch (err) {
-            this.#module.logger.warn("Failed to deploy commands.");
-            this.#module.logger.warn((err as Error).stack!);
+    /** Builds command JSON without logging in or making REST requests. */
+    getCommandManifest(): CommandManifest {
+        const manifest: CommandManifest = { global: [], guilds: {} };
+        for (const command of this.#commands) {
+            const type = Reflect.getMetadata(INTERACTION_TYPE_KEY, command);
+            const integrationTypes = Reflect.getMetadata(INTERACTION_INTEGRATION_TYPES_KEY, command);
+            const name = Reflect.getMetadata(COMMAND_NAME_KEY, command);
+            const data = type === InteractionType.CHAT_INPUT_COMMAND
+                ? this.#mapSlashCommand(name, Reflect.getMetadata(COMMAND_DESCRIPTION_KEY, command), Reflect.getMetadata(COMMAND_OPTIONS_KEY, command), integrationTypes)
+                : this.#mapContextMenuCommand(name, Reflect.getMetadata(CONTEXT_MENU_TYPE_KEY, command), integrationTypes);
+            const privateGuild = Reflect.getMetadata(COMMAND_PRIVATE_KEY, command) ? Reflect.getMetadata(COMMAND_PRIVATE_GUILD_KEY, command) : undefined;
+            const guild = privateGuild ?? (this.#moduleOptions.test?.enable ? this.#moduleOptions.test.guild : undefined);
+            if (guild) (manifest.guilds[guild] ??= []).push(data);
+            else manifest.global.push(data);
         }
+        // Even an empty test manifest should clear that test guild's registrations.
+        if (this.#moduleOptions.test?.enable) manifest.guilds[this.#moduleOptions.test.guild!] ??= [];
+        for (const [scope, commands] of [["global", manifest.global], ...Object.entries(manifest.guilds)] as [string, RESTPostAPIApplicationCommandsJSONBody[]][]) {
+            const keys = new Set<string>();
+            for (const command of commands) {
+                const key = JSON.stringify([command.type ?? 1, command.name]);
+                if (keys.has(key)) throw new TypeError("Duplicate deployed command " + command.name + " in " + scope);
+                keys.add(key);
+            }
+        }
+        return manifest;
+    }
 
-        this.#module.logger.info("Application took " + (Date.now() - this.#loadStartTimestamp) + "ms to load.");
+    /** Deploys each scope once; REST failures reject instead of reporting startup success. */
+    async deployCommands(): Promise<void> {
+        if (!this.#client.user) throw new Error("Log in before deploying commands.");
+        const manifest = this.getCommandManifest();
+        if (!this.#moduleOptions.test?.enable) {
+            await this.#rest.put(Routes.applicationCommands(this.#client.user.id), { body: manifest.global });
+        }
+        for (const [guild, commands] of Object.entries(manifest.guilds)) {
+            await this.#rest.put(Routes.applicationGuildCommands(this.#client.user.id, guild), { body: commands });
+        }
+        this.#module.logger.info("Successfully deployed all commands.");
     }
 
     #commandKey(type: InteractionType, name: string, guild: string = "global", contextType: number = 0): string {
@@ -459,19 +420,24 @@ export class DiscordApp {
     }
 
     #mapSlashCommand(name: string, description: string, options: SlashCommandOptions[] = [], integrationTypes: ApplicationIntegrationType[] = []) {
-        const requiredOptions: SlashCommandOptions[] = options.filter(o => o.required);
+        const builder = new SlashCommandBuilder().setName(name).setDescription(description);
+        if (integrationTypes.length > 0) builder.setIntegrationTypes(integrationTypes);
+        const data = builder.toJSON();
+        data.options = options.map(option => option.toJSON());
+        this.#sortOptions(data.options);
+        return data;
+    }
 
-        const data = new SlashCommandBuilder()
-            .setName(name)
-            .setDescription(description);
-        
-        if (integrationTypes.length > 0) data.setIntegrationTypes(integrationTypes);
-        
-        Reflect.set(data, "options", [ ...requiredOptions, ...options.filter(o => !o.required) ]);
-
-        this.#appOptions.logger!.info(`├─ Mapped slash command ${name}. (${(Date.now() - this.#loadStartTimestamp)}ms)`);
-
-        return data.toJSON();
+    #sortOptions(options: APIApplicationCommandOption[]): void {
+        if (options.length > 25) throw new TypeError("Commands support at most 25 options.");
+        const names = new Set<string>();
+        for (const option of options) {
+            if (names.has(option.name)) throw new TypeError("Duplicate command option " + option.name);
+            names.add(option.name);
+            if ("options" in option && option.options) this.#sortOptions(option.options);
+        }
+        if (options.some(option => option.type === 1 || option.type === 2) && options.some(option => option.type !== 1 && option.type !== 2)) throw new TypeError("Subcommands cannot be mixed with ordinary options.");
+        options.sort((a, b) => Number("required" in b && b.required) - Number("required" in a && a.required));
     }
 
     #mapContextMenuCommand(name: string, type: ContextMenuCommandType, integrationTypes: ApplicationIntegrationType[] = []) {
@@ -481,7 +447,6 @@ export class DiscordApp {
         
         if (integrationTypes.length > 0) data.setIntegrationTypes(integrationTypes);
 
-        this.#appOptions.logger!.info(`├─ Mapped context command ${name}. (${(Date.now() - this.#loadStartTimestamp)}ms)`);
         
         return data.toJSON();
     }
