@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createUncachedFactory } from "../src/utils/Cache";
+import { createUncachedFactory } from "../src/utils/cache";
 import { createApp } from "./helpers";
 
 describe("cache configuration", () => {

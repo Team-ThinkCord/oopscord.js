@@ -1,4 +1,14 @@
-import { AUTOCOMPLETE_METHODS_KEY, CUSTOM_ID_PARAMETER_INDEX_KEY, CUSTOM_ID_PATTERN_KEY, INTERACTION_PARAMETER_INDEX_KEY, INTERACTION_RUN_METHOD_KEY } from "./Constants";
+import { AUTOCOMPLETE_METHODS_KEY, COMMAND_CONTEXT_PARAMETER_INDEX_KEY, CUSTOM_ID_PARAMETER_INDEX_KEY, CUSTOM_ID_PATTERN_KEY, INTERACTION_PARAMETER_INDEX_KEY, INTERACTION_RUN_METHOD_KEY } from "./Constants";
+
+/**
+ * Injects a huruhuru CommandContext into a slash command's constructor.
+ * Autocomplete receives undefined; use @Interaction for its raw interaction.
+ */
+export function Context(target: Object, propertyKey: string | symbol | undefined, parameterIndex: number): void {
+    if (propertyKey !== undefined || typeof target !== "function") throw new TypeError("@Context must decorate a constructor parameter.");
+    if (Reflect.hasOwnMetadata(COMMAND_CONTEXT_PARAMETER_INDEX_KEY, target)) throw new TypeError("Duplicate @Context injection.");
+    Reflect.defineMetadata(COMMAND_CONTEXT_PARAMETER_INDEX_KEY, parameterIndex, target);
+}
 
 /** Matches colon-separated IDs such as ticket:close:{ticketId}. Exact routes take precedence. */
 export function CustomId(pattern: string): ClassDecorator {

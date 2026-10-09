@@ -31,7 +31,8 @@
   "private": false,
   "dependencies": {
     "reflect-metadata": "^0.1.14",
-    "discord-api-types": "^0.38.40"
+    "discord-api-types": "^0.38.40",
+    "huruhuru": "0.0.2"
   },
   "devDependencies": {
     "@types/node": "^20.19.35",

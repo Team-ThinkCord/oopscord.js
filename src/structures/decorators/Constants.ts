@@ -11,6 +11,7 @@ export const CUSTOM_ID_PARAMETER_INDEX_KEY = Symbol("custom_id_parameter_index")
 export const INTERACTION_GUARDS_KEY = Symbol("interaction_guards");
 export const INTERACTION_COOLDOWN_KEY = Symbol("interaction_cooldown");
 export const INTERACTION_PARAMETER_INDEX_KEY = Symbol("interaction_parameter_index");
+export const COMMAND_CONTEXT_PARAMETER_INDEX_KEY = Symbol("command_context_parameter_index");
 export const INTERACTION_TYPE_KEY = Symbol("type");
 
 export const COMMAND_NAME_KEY = Symbol("name");

@@ -7,8 +7,10 @@ import { OptionsIndex } from "./decorators/CommandDecorator";
 import { ModalComponentData, ModalFieldIndex, ModalLabelComponentData, Plugin, PluginContext, PluginInteractionContext } from ".";
 import { CooldownOptions, InteractionGuard } from "./decorators/ExecutionDecorator";
 import { Util } from "../utils/Util";
-import { compileCustomId, CustomIdRoute, customIdRoutesOverlap } from "../utils/CustomId";
-import { createUncachedFactory } from "../utils/Cache";
+import { compileCustomId, CustomIdRoute, customIdRoutesOverlap } from "../utils/customId";
+import { createUncachedFactory } from "../utils/cache";
+import { CommandContext } from "huruhuru";
+import { COMMAND_CONTEXT_PARAMETER_INDEX_KEY } from "./decorators/Constants";
 
 /** The logger interface used for logging application events and errors. You can implement this interface to create a custom logger or use the default console logger. */
 export interface Logger {
@@ -278,6 +280,8 @@ export class DiscordApp {
         const args: any[] = fallback ? [itr] : [];
         const interactionIndex = Reflect.getMetadata(INTERACTION_PARAMETER_INDEX_KEY, handler);
         if (typeof interactionIndex === "number") args[interactionIndex] = itr;
+        const contextIndex = Reflect.getMetadata(COMMAND_CONTEXT_PARAMETER_INDEX_KEY, handler);
+        if (typeof contextIndex === "number") args[contextIndex] = itr.isChatInputCommand() ? new CommandContext(itr) : undefined;
         if (itr.isChatInputCommand() || itr.isAutocomplete()) {
             const options = (Reflect.getMetadata(OPTIONS_PARAMETER_INDEX_KEY, handler) ?? []) as OptionsIndex[];
             for (const option of options) {
@@ -546,6 +550,11 @@ export class DiscordApp {
             indexes.add(index);
         };
         if (interactionIndex !== undefined) addIndex(interactionIndex);
+        const contextIndex = Reflect.getMetadata(COMMAND_CONTEXT_PARAMETER_INDEX_KEY, handler);
+        if (contextIndex !== undefined) {
+            addIndex(contextIndex);
+            if (Reflect.getMetadata(INTERACTION_TYPE_KEY, handler) !== InteractionType.CHAT_INPUT_COMMAND) throw new TypeError(handler.name + ": @Context requires a slash command.");
+        }
         const customIdParameters = Reflect.getMetadata(CUSTOM_ID_PARAMETER_INDEX_KEY, handler) ?? [];
         const pattern = Reflect.getMetadata(CUSTOM_ID_PATTERN_KEY, handler);
         const names = pattern === undefined ? [] : compileCustomId(pattern).names;
