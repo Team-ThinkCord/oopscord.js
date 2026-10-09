@@ -1,17 +1,17 @@
-# Migrating to 0.1.0
+# Migrating from 0.0.30 to 0.1.0
 
-0.1.0 moves oopscord.js from TypeScript's legacy decorators to standard (TC39) decorators. Handlers no longer receive values through constructor parameters; they declare decorated properties instead. Plugin hooks are renamed, and `huruhuru` becomes a peer dependency.
+0.1.0 moves oopscord.js from TypeScript's legacy decorators to standard (TC39) decorators. Handlers no longer receive values through constructor parameters; they declare decorated properties instead. It also adds plugins, autocomplete, dynamic custom IDs, guards, cooldowns, and more. Those additions need no migration; see [New in 0.1.0](#new-in-010).
 
 Your code will not compile against 0.1.0 until you complete the steps below. Most changes are mechanical.
 
 ## Checklist
 
 1. [Update `tsconfig.json`](#1-tsconfigjson): remove `experimentalDecorators` and `emitDecoratorMetadata`.
-2. [Update dependencies](#2-dependencies): remove `reflect-metadata`, install `huruhuru` yourself.
+2. [Update dependencies](#2-dependencies): remove `reflect-metadata`, and install `discord.js` and `huruhuru` yourself.
 3. [Move constructor injections to properties](#3-constructor-injections-become-properties).
 4. [Merge option declarations with their injections](#4-command-options).
-5. [Rename plugin hooks](#5-plugin-hooks).
-6. Run `tsc` and start the bot against a test guild. Most mistakes are reported at startup.
+5. [Review behavior changes](#5-behavior-changes), mainly in `login()` and startup validation.
+6. Run `tsc` and start the bot against a test guild. Most mistakes are now reported when the application is created.
 
 ## 1. `tsconfig.json`
 
@@ -40,42 +40,50 @@ oopscord.js reads its configuration from `Symbol.metadata`, which TypeScript fil
 
 ```sh
 npm uninstall reflect-metadata   # only if nothing else in your app uses it
-npm install huruhuru@0.0.2
+npm install discord.js@^14.26.4 huruhuru@0.0.2
 ```
 
-- `reflect-metadata` is no longer used. Remove `import "reflect-metadata"` unless another library needs it.
-- `huruhuru` is now a peer dependency, like `discord.js`. Install it in your application even if you do not use `@Context`. npm 7 and newer install peer dependencies automatically, but a direct dependency keeps the version explicit.
+- **`reflect-metadata` is no longer used.** Remove `import "reflect-metadata"` unless another library needs it.
+- **`discord.js` and `huruhuru` are now peer dependencies.** 0.0.30 did not declare `discord.js` at all. Now it requires `discord.js` 14.26.4 or newer within major version 14. `huruhuru` provides the `CommandContext` behind the new `@Context` decorator; install it even if you do not use `@Context`, because the library imports it.
+- **Node.js 20.19 or newer is required.**
 
 ## 3. Constructor injections become properties
 
-Handlers are now constructed without arguments. Each injection decorator moves from a constructor parameter to an instance field. The framework sets these fields after construction and before calling `@Run` or `@Autocomplete`.
+Handlers are now constructed without arguments. Each injection decorator moves from a constructor parameter to an instance field. The framework sets these fields after construction and before calling the `@Run` method.
 
 ```diff
- @Button({ customId: "ticket:close", label: "Close", style: ButtonStyle.Primary })
- @CustomId("ticket:close:{ticketId}")
- export class CloseTicket extends BaseButton {
--    constructor(@Interaction readonly interaction: ButtonInteraction, @CustomIdInjection("ticketId") readonly ticketId: string) {
+ @Button({ customId: "greet", label: "Greet", style: ButtonStyle.Primary })
+ export class Greet extends BaseButton {
+-    constructor(@Interaction readonly interaction: ButtonInteraction) {
 -        super();
 -    }
 +    @Interaction
 +    interaction!: ButtonInteraction;
-+
-+    @CustomIdInjection("ticketId")
-+    ticketId!: string;
 
      @Run
      async run() {
-         await this.interaction.reply("Selected ticket: " + this.ticketId);
+         await this.interaction.reply("Hello!");
      }
  }
 ```
 
-The same change applies to `@Context`, `@Interaction`, `@CustomIdInjection`, and the modal field decorators (`@TextInputFieldInjection`, `@SelectMenuFieldInjection`, `@FileUploadFieldInjection`, `@RadioGroupFieldInjection`, `@CheckboxFieldInjection`, `@CheckboxGroupFieldInjection`).
+The same change applies to the modal field decorators (`@TextInputFieldInjection`, `@SelectMenuFieldInjection`, `@FileUploadFieldInjection`, `@RadioGroupFieldInjection`, `@CheckboxFieldInjection`, `@CheckboxGroupFieldInjection`):
+
+```diff
+-    constructor(@Interaction readonly interaction: ModalSubmitInteraction, @TextInputFieldInjection("reason") readonly reason: string) {
+-        super();
+-    }
++    @Interaction
++    interaction!: ModalSubmitInteraction;
++
++    @TextInputFieldInjection("reason")
++    reason!: string;
+```
 
 Things to watch for:
 
-- **Use the `!` definite assignment assertion** (`ctx!: ...`) so strict mode accepts fields that the framework sets.
-- **Do not read injected fields in the constructor or in field initializers.** They run before injection. Move that logic into the `@Run` or `@Autocomplete` method.
+- **Use the `!` definite assignment assertion** (`interaction!: ...`) so strict mode accepts fields that the framework sets.
+- **Do not read injected fields in the constructor or in field initializers.** They run before injection. Move that logic into the `@Run` method.
 - **Remove constructors that only stored injections.** For a class that extends `BaseButton`, `BaseSelectMenu`, or `BaseModal`, the `super()` call goes away with the constructor.
 - **Static and duplicate injections are rejected.** A field can carry only one injection decorator.
 - **Injections are inherited.** Decorating the same field in a subclass replaces the inherited injection.
@@ -85,76 +93,85 @@ Things to watch for:
 Option decorators used to be class decorators. A separate `*OptionInjection` parameter decorator read the value. Now a single field decorator does both: it registers the Discord option and injects its value. The field name is the default option name.
 
 ```diff
- @Command({ name: "search", description: "Search available topics" })
--@StringOption({ name: "query", description: "Topic", autocomplete: true })
- export class Search {
+ @Command({ name: "echo", description: "Repeat a message" })
+-@StringOption({ name: "text", description: "Message", required: true })
+-@IntegerOption({ name: "times", description: "Repetitions" })
+ export class Echo {
 -    constructor(
--        @Interaction readonly interaction: ChatInputCommandInteraction | AutocompleteInteraction,
--        @StringOptionInjection("query") readonly query: string | null
+-        @Interaction readonly interaction: ChatInputCommandInteraction,
+-        @StringOptionInjection("text") readonly text: string,
+-        @IntegerOptionInjection("times") readonly times: number | null
 -    ) {}
 +    @Interaction
-+    interaction!: ChatInputCommandInteraction | AutocompleteInteraction;
++    interaction!: ChatInputCommandInteraction;
 +
-+    @StringOption({ description: "Topic", autocomplete: true })
-+    query!: string | null;
++    @StringOption({ description: "Message", required: true })
++    text!: string;
++
++    @IntegerOption({ description: "Repetitions" })
++    times!: number | null;
+
+     @Run
+     async run() {
+         await this.interaction.reply(this.text.repeat(this.times ?? 1));
+     }
+ }
 ```
 
 - **`name` is now optional.** Pass it when the Discord option name differs from the field name. Symbol and `#private` fields require an explicit `name`.
 - **Optional options inject `null` when absent.** Type them as `T | null`.
 - **The removed injection decorators are** `StringOptionInjection`, `IntegerOptionInjection`, `NumberOptionInjection`, `BooleanOptionInjection`, `UserOptionInjection`, `ChannelOptionInjection`, `RoleOptionInjection`, `MentionableOptionInjection`, and `AttachmentOptionInjection`. Use the matching `*Option` or `*OptionWithChoices` decorator on the field instead.
 - **Options are deployed in field declaration order**, with required options sorted before optional ones.
-- **During autocomplete, option fields hold the values typed so far.** This includes the focused option, so `this.query` replaces `interaction.options.getFocused()` for string options.
 - **`ChannelOptions.channelTypes` is now optional.**
 
 Option decorators are valid only on slash commands. Using them on another handler fails at startup.
 
-## 5. Plugin hooks
+## 5. Behavior changes
 
-Plugin hooks are renamed. Their context objects are unchanged, except that they gain a `plugins` field.
+### `login()` and deployment
 
-| 0.0.x | 0.1.0 |
-|---|---|
-| `onInit(context)` | `onEnable(context)` |
-| `onBeforeInteraction(context)` | `prefix(context)` |
-| `onAfterInteraction(context)` | `postfix(context)` |
-| `onError(error, context)` | `onError(error, context)` (unchanged) |
-| `onStop(context)` | `onDisable(context)` |
+- **Deployment failures reject.** In 0.0.30, `login()` logged a warning when command deployment failed and resolved anyway. Now the returned promise rejects, so handle the error where you call `login()`.
+- **Deployment can be skipped or run separately.** Pass `login({ deployCommands: false })` to skip it, and call `app.deployCommands()` when you are ready. `app.getCommandManifest()` returns the command JSON without logging in.
+- **Test mode merges guild requests.** When test mode deploys to a guild that also has `@Private` commands, both sets go out in one request. In 0.0.30, the second request replaced the first. Commands with the same name and type in one scope now fail instead.
 
-```diff
- export class LoggingPlugin extends Plugin {
--    onInit({ logger }: PluginContext) { logger.info("Plugin initialized."); }
--    onStop({ logger }: PluginContext) { logger.info("Plugin stopped."); }
-+    onEnable({ logger }: PluginContext) { logger.info("Plugin enabled."); }
-+    onDisable({ logger }: PluginContext) { logger.info("Plugin disabled."); }
- }
-```
+### Startup validation
 
-TypeScript does not warn about the old names, because hooks are optional methods. Search your code for `onInit`, `onBeforeInteraction`, `onAfterInteraction`, and `onStop`.
+`DiscordApp.create()` now checks the configuration and throws a `TypeError` instead of failing later or ignoring the problem. Expect errors for:
 
-Behavior that changed:
+- a root module without `@DiscordModule`, an imported class that is not a module, or a registered class without its command or component decorator;
+- test mode without a guild ID, or `@Private` without a guild ID;
+- duplicate command names in the same deployment scope, or duplicate component custom IDs;
+- an executable handler without a valid `@Run` method;
+- custom IDs outside 1 to 100 characters;
+- more than 25 options, duplicate option names, or subcommands mixed with ordinary options;
+- injection decorators that do not fit the handler, such as option decorators outside slash commands, or a modal field decorator whose custom ID matches no field of the matching type.
 
-- **Hook failures are wrapped.** A hook that throws now reaches `onError` and the logs as a `PluginError`; the original error is in `cause`.
-- **`onEnable` failures still trigger `onDisable`.** If `onEnable` fails, `onDisable` runs so the plugin can release what it acquired. `initialize()` and `login()` then reject, unless the plugin sets `isolate = true`.
-- **Names must be unique.** Each plugin gets a unique `name` (the class name by default), and duplicate explicit names fail at startup.
+### `BaseModal.getInput`
 
-Plugins can now be registered as classes as well as instances: `plugins: [LoggingPlugin]`. The class is constructed with `(client, logger)`.
+- **The return value is unchanged.** `getInput` still resolves with the submitted `ModalSubmitFields`.
+- **It accepts a timeout.** Pass `getInput(interaction, { time })` in milliseconds; the default is still 3 minutes.
+- **It accepts only the invoking user's submission.** Submissions from other users are ignored.
+- **It rejects with `Error` objects instead of strings.** Code that compared the rejection to `"Timed out"` or `"Interaction already replied."` must check the error instead. A timeout now rejects with the error from discord.js's `awaitModalSubmit`.
 
 ## Removed exports
 
-These exports were internal to the legacy implementation and have been removed:
+These exports belonged to the legacy implementation and have been removed:
 
-- Metadata keys: `CUSTOM_ID_PARAMETER_INDEX_KEY`, `INTERACTION_PARAMETER_INDEX_KEY`, `COMMAND_CONTEXT_PARAMETER_INDEX_KEY`, `OPTIONS_PARAMETER_INDEX_KEY`, `MODAL_TEXT_INPUT_VALUE_INDEX_KEY`, `MODAL_SELECT_MENU_VALUE_INDEX_KEY`, and `MODAL_FILE_UPLOAD_VALUE_INDEX_KEY`. Injections are stored under `INJECTION_PROPERTIES_KEY`.
+- Metadata keys: `INTERACTION_PARAMETER_INDEX_KEY`, `OPTIONS_PARAMETER_INDEX_KEY`, `MODAL_TEXT_INPUT_VALUE_INDEX_KEY`, `MODAL_SELECT_MENU_VALUE_INDEX_KEY`, and `MODAL_FILE_UPLOAD_VALUE_INDEX_KEY`. Injections are stored under `INJECTION_PROPERTIES_KEY`.
 - Types: `OptionsIndex`, `FieldIndex`, and the `*FieldIndex` / `ModalFieldIndex` variants.
 
 Class decorators now return `StandardClassDecorator` instead of `ClassDecorator`. You can still apply them programmatically: `Command({ ... })(MyClass)`.
 
-## New in 0.1.0 (optional)
+## New in 0.1.0
 
-These features need no migration, but they replace patterns that 0.0.x code often worked around:
+These features need no migration. See the [README](README.md) and [examples/Features.ts](examples/Features.ts) for details.
 
+- **Plugins.** `Plugin` was an empty placeholder in 0.0.30. It now has lifecycle hooks (`onEnable`, `prefix`, `postfix`, `onError`, `onDisable`), dependencies, timeouts, and isolation. `@PluginModule` lets a plugin own commands, components, and listeners. `app.plugins` enables and disables plugins at runtime. Plugins can be registered as classes as well as instances.
 - **`@Use(SomeClass)`** injects a shared instance of a class into handlers, listeners, modules, and plugins. Register configured instances with `@DiscordModule({ supports: [...] })`.
-- **`@PluginModule({ commands, components, listeners, imports, supports })`** lets a plugin own handlers. Its `prefix`, `postfix`, and `onError` hooks then cover only those handlers.
-- **Plugin dependencies** are declared with `depends`, `softDepends`, or `@Use(OtherPlugin)`, along with per-plugin `timeout` and `isolate`.
-- **`app.plugins`** (a `PluginManager`) lists plugins and enables or disables them at runtime. Call `deployCommands()` afterwards to add or remove their commands in Discord.
-
-See the [README](README.md) and [examples/Features.ts](examples/Features.ts) for details.
+- **`@Context`** injects a huruhuru `CommandContext` into slash command handlers.
+- **`@Autocomplete("option")`** answers autocomplete for options declared with `autocomplete: true`.
+- **`@CustomId("ticket:close:{id}")` with `@CustomIdInjection("id")`** routes dynamic component IDs and injects their parameters.
+- **`@Guard(predicate)` and `@Cooldown(ms, scope)`** restrict who can run a handler, and how often.
+- **`app.initialize()` and `app.stop()`.** `initialize()` enables plugins before connecting. `stop()` waits for running handlers, disables plugins, and destroys the client.
+- **`@DiscordModule({ disableCache: true })`** turns off optional discord.js caches.
+- **Package entry points.** The package declares `exports`, and both CommonJS and ESM imports are tested.
