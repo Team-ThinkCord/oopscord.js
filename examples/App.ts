@@ -1,13 +1,14 @@
 import { ChatInputCommandInteraction, GatewayIntentBits } from "discord.js";
-import { BaseDiscordModule, Command, CommandModule, DiscordApp, DiscordModule, Interaction, Run } from "../src";
+import { CommandContext } from "huruhuru";
+import { BaseDiscordModule, Command, CommandModule, Context, DiscordApp, DiscordModule, Run } from "../src";
 
 @Command({ name: "ping", description: "Check whether the bot is online" })
 class Ping {
-    constructor(@Interaction readonly interaction: ChatInputCommandInteraction) {}
+    constructor(@Context readonly ctx: CommandContext<ChatInputCommandInteraction>) {}
 
     @Run
     async run() {
-        await this.interaction.reply("Pong!");
+        await this.ctx.reply("Pong!");
     }
 }
 

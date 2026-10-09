@@ -7,7 +7,7 @@ A TypeScript framework for Discord commands, events, buttons, select menus, and 
 Requires Node.js 20.19 or newer and discord.js 14.26.4 or newer within major version 14.
 
 ```sh
-npm install oopscord.js discord.js
+npm install oopscord.js discord.js huruhuru@0.0.2
 npm install --save-dev typescript @types/node
 ```
 
@@ -35,15 +35,16 @@ Create `app.ts`, supply `DISCORD_TOKEN` through the environment, compile with `n
 
 ```ts
 import { ChatInputCommandInteraction, GatewayIntentBits } from "discord.js";
-import { BaseDiscordModule, Command, CommandModule, DiscordApp, DiscordModule, Interaction, Run } from "oopscord.js";
+import { CommandContext } from "huruhuru";
+import { BaseDiscordModule, Command, CommandModule, Context, DiscordApp, DiscordModule, Run } from "oopscord.js";
 
 @Command({ name: "ping", description: "Check whether the bot is online" })
 class Ping {
-    constructor(@Interaction readonly interaction: ChatInputCommandInteraction) {}
+    constructor(@Context readonly ctx: CommandContext<ChatInputCommandInteraction>) {}
 
     @Run
     async run() {
-        await this.interaction.reply("Pong!");
+        await this.ctx.reply("Pong!");
     }
 }
 
@@ -78,6 +79,30 @@ await app.deployCommands();
 ```
 
 Deployment replaces each target scope's complete command list. Test and private commands targeting the same guild are merged into one request; conflicting names/types are rejected. Removing a private guild from configuration does not clear that guild's existing commands automatically.
+
+## huruhuru contexts and messages
+
+`@Context` injects a new `huruhuru.CommandContext<ChatInputCommandInteraction>` into each slash command invocation, including subcommands. Its `reply`, `deferReply`, `editReply`, and `followUp` methods operate on the original interaction. After `deferReply()`, finish with `editReply()`. `@Interaction` remains available and can be used alongside `@Context` on a different constructor parameter.
+
+Contexts are supported only for slash commands. During autocomplete, `@Context` receives `undefined`; declare that union in the constructor and use `@Interaction` for the autocomplete interaction. Buttons, select menus, modals, and context menus continue using `@Interaction`.
+
+The dependency is pinned to `huruhuru@0.0.2`, currently published under its `dev` tag. Import its message and pagination helpers directly from `huruhuru`:
+
+```ts
+import { createSimpleContainer, paginate } from "huruhuru";
+import { MessageFlags } from "discord.js";
+
+await ctx.reply({
+    components: [createSimpleContainer("Hello!", [100, 150, 255])],
+    flags: MessageFlags.IsComponentsV2,
+    allowedMentions: { parse: [] }
+});
+
+// In a separate command, or after deferring its reply:
+await paginate(ctx, ["{{number}}. Commands", "{{number}}. Modals"], null, 1, 1, "{{page}}/{{pages}}");
+```
+
+Pagination uses its own collector and does not need a registered button handler. Supply an `onError` callback for background errors. See [examples/Huruhuru.ts](examples/Huruhuru.ts) for two complete commands and their command module.
 
 ## Autocomplete and execution policies
 
