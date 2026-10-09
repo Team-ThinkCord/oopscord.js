@@ -1,3 +1,4 @@
+import { getMetadata } from "../decorators/Metadata";
 import { ButtonBuilder, ButtonStyle } from "discord.js";
 import { Button, BUTTON_OPTIONS_KEY, ButtonOptions } from "..";
 import { Util } from "../../utils/Util";
@@ -16,10 +17,9 @@ import { Util } from "../../utils/Util";
  *     style: ButtonStyle.Primary
  * })
  * class MyButton extends BaseButton {
- *     constructor(＠Interaction readonly interaction: ButtonInteraction) {
- *         super();
- *     }
- *     
+ *     ＠Interaction
+ *     interaction!: ButtonInteraction;
+ *
  *     ＠Run
  *     async run() {
  *         await this.interaction.reply("You clicked the button!");
@@ -30,7 +30,7 @@ import { Util } from "../../utils/Util";
 export class BaseButton {
     /** Returns {@link ButtonBuilder} that was created from the button options. */
     static getButton() {
-        const options = Reflect.getMetadata(BUTTON_OPTIONS_KEY, this) as ButtonOptions;
+        const options = getMetadata(BUTTON_OPTIONS_KEY, this) as ButtonOptions;
 
         if (!options) throw new TypeError("Failed to get the button.");
 
@@ -43,7 +43,7 @@ export class BaseButton {
      * @param options The options to merge with the default options.
      */
     static override<T extends ButtonOptions>(options: Partial<T>) {
-        const currentOptions = Reflect.getMetadata(BUTTON_OPTIONS_KEY, this) as T;
+        const currentOptions = getMetadata(BUTTON_OPTIONS_KEY, this) as T;
 
         if (!currentOptions) throw new TypeError("Failed to get the button options.");
 

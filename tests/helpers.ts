@@ -1,6 +1,18 @@
-import { Client, CommandInteractionOptionResolver } from "discord.js";
+import { ButtonStyle, Client, CommandInteractionOptionResolver } from "discord.js";
 import { vi } from "vitest";
-import { BaseDiscordModule, CommandModule, DiscordApp, DiscordModule, MessageComponentModule } from "../src";
+import { BaseDiscordModule, Button, Command, CommandModule, DiscordApp, DiscordModule, MessageComponentModule, Run } from "../src";
+import { classDecorator } from "../src/structures/decorators/Metadata";
+
+// Applies routed-method decorators programmatically using a standard context.
+export function decorateMethod(constructor: any, name: string | symbol, decorator: (value: any, context: ClassMethodDecoratorContext<any, any>) => void): void {
+    classDecorator(metadata => {
+        decorator(constructor.prototype[name], {
+            kind: "method", name, static: false, private: false, metadata,
+            access: { has: target => name in target, get: target => target[name] },
+            addInitializer: () => { throw new Error("Unexpected method initializer in test helper."); }
+        });
+    })(constructor);
+}
 
 // Discord.js constructs this internally; tests use the real resolver without a gateway.
 export function resolveOptions(client: Client, options: any[]) {
@@ -21,6 +33,40 @@ export function createApp(commands: any[] = [], components: any[] = [], imports:
     const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
     const app = DiscordApp.create(Main, { logger, ...appOptions });
     return { app, client, logger };
+}
+
+// Plugins are registered through `plugins`; the remaining arguments are the root module's handlers, module options, and app options.
+export function appWith(plugins: unknown[], components: any[] = [], commands: any[] = [], appOptions: object = {}, moduleOptions: object = {}) {
+    return createApp(commands, components, [], moduleOptions, { plugins, ...appOptions });
+}
+
+// A button handler whose `@Run` method calls `callback`.
+export function button(customId: string, callback: () => unknown = () => {}) {
+    class Example { run() { return callback(); } }
+    Button({ customId, label: customId, style: ButtonStyle.Primary })(Example);
+    decorateMethod(Example, "run", Run);
+    return Example;
+}
+
+// A slash command handler whose `@Run` method calls `callback`.
+export function command(name: string, callback: () => unknown = () => {}) {
+    class Example { run() { return callback(); } }
+    Command({ name, description: name })(Example);
+    decorateMethod(Example, "run", Run);
+    return Example;
+}
+
+// Lets handlers that only await microtasks finish.
+export async function settle() {
+    await new Promise<void>(resolve => setImmediate(resolve));
+}
+
+// Clicks a button and resolves with its reply mock.
+export async function click(client: Client, customId: string) {
+    const reply = vi.fn().mockResolvedValue(undefined);
+    client.emit("interactionCreate", interaction("button", { customId, reply }));
+    await settle();
+    return reply;
 }
 
 export function interaction(kind: string, values: Record<string, unknown> = {}) {

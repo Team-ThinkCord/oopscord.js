@@ -1,11 +1,11 @@
 import { ButtonStyle, ChatInputCommandInteraction } from "discord.js";
 import { CommandContext } from "huruhuru";
 import { describe, expect, it, vi } from "vitest";
-import { AddSubcommand, Autocomplete, Button, Command, Context, Interaction, Run, StringOption, StringOptionInjection, Subcommand } from "../src";
-import { createApp, interaction, resolveOptions } from "./helpers";
+import { AddSubcommand, Autocomplete, Button, Command, Context, Interaction, Run, StringOption, Subcommand } from "../src";
+import { decorateMethod, createApp, interaction, resolveOptions } from "./helpers";
 
 function executable(handler: any) {
-    Run(handler.prototype, "run", Object.getOwnPropertyDescriptor(handler.prototype, "run")!);
+    decorateMethod(handler, "run", Run);
     return handler;
 }
 
@@ -13,7 +13,10 @@ describe("huruhuru command contexts", () => {
     it("shares the original interaction and supports deferred replies with option injection", async () => {
         const contexts: CommandContext[] = [];
         class Example {
-            constructor(readonly raw: ChatInputCommandInteraction, readonly ctx: CommandContext<ChatInputCommandInteraction>, readonly value: string) {}
+            @Interaction raw!: ChatInputCommandInteraction;
+            @Context ctx!: CommandContext<ChatInputCommandInteraction>;
+            @StringOption({ description: "Value" }) value!: string;
+
             async run() {
                 contexts.push(this.ctx);
                 expect(this.ctx.interaction).toBe(this.raw);
@@ -23,10 +26,6 @@ describe("huruhuru command contexts", () => {
             }
         }
         Command({ name: "context", description: "Context" })(executable(Example));
-        StringOption({ name: "value", description: "Value" })(Example);
-        Interaction(Example, undefined, 0);
-        Context(Example, undefined, 1);
-        StringOptionInjection("value")(Example, undefined, 2);
         const { app, client, logger } = createApp([Example]);
         const raw = interaction("chat", {
             token: "test-token", commandName: "context", deferred: false,
@@ -43,9 +42,11 @@ describe("huruhuru command contexts", () => {
 
     it("creates independent contexts for subcommand invocations", async () => {
         const contexts: CommandContext[] = [];
-        class Child { constructor(readonly ctx: CommandContext) {} run() { contexts.push(this.ctx); } }
+        class Child {
+            @Context ctx!: CommandContext;
+            run() { contexts.push(this.ctx); }
+        }
         Subcommand({ name: "child", description: "Child" })(executable(Child));
-        Context(Child, undefined, 0);
         class Parent {}
         Command({ name: "parent", description: "Parent" })(Parent);
         AddSubcommand(Child)(Parent);
@@ -63,7 +64,9 @@ describe("huruhuru command contexts", () => {
 
     it("leaves context undefined during autocomplete while preserving raw interaction injection", async () => {
         class Example {
-            constructor(readonly ctx: CommandContext | undefined, readonly raw: any) {}
+            @Context ctx!: CommandContext | undefined;
+            @Interaction raw!: any;
+            @StringOption({ description: "Query", autocomplete: true }) query!: string | null;
             run() {}
             complete() {
                 expect(this.ctx).toBeUndefined();
@@ -71,10 +74,7 @@ describe("huruhuru command contexts", () => {
             }
         }
         Command({ name: "search", description: "Search" })(executable(Example));
-        StringOption({ name: "query", description: "Query", autocomplete: true })(Example);
-        Context(Example, undefined, 0);
-        Interaction(Example, undefined, 1);
-        Autocomplete("query")(Example.prototype, "complete", Object.getOwnPropertyDescriptor(Example.prototype, "complete")!);
+        decorateMethod(Example, "complete", Autocomplete("query"));
         const { app, client, logger } = createApp([Example]);
         const respond = vi.fn().mockResolvedValue(undefined);
         client.emit("interactionCreate", interaction("autocomplete", {
@@ -87,19 +87,19 @@ describe("huruhuru command contexts", () => {
     });
 
     it("rejects contexts on component handlers", () => {
-        class Example { run() {} }
+        class Example { @Context ctx!: CommandContext; run() {} }
         Button({ customId: "button", label: "Button", style: ButtonStyle.Primary })(executable(Example));
-        Context(Example, undefined, 0);
         expect(() => createApp([], [Example])).toThrow("@Context requires a slash command");
     });
 
-    it("rejects conflicting injection indexes and repeated context injections", () => {
-        class Example { run() {} }
-        Command({ name: "context", description: "Context" })(executable(Example));
-        Context(Example, undefined, 0);
-        expect(() => Context(Example, undefined, 1)).toThrow("Duplicate @Context");
-        Interaction(Example, undefined, 0);
-        expect(() => createApp([Example])).toThrow("duplicate or invalid injection index");
-        expect(() => Context(Example.prototype, "run", 0)).toThrow("constructor parameter");
+    it("rejects conflicting injections on one property and static injections", () => {
+        expect(() => {
+            class Example { @Context @Interaction value!: unknown; }
+            return Example;
+        }).toThrow("Duplicate injection");
+        expect(() => {
+            class Example { @Context static value: unknown; }
+            return Example;
+        }).toThrow("instance field");
     });
 });

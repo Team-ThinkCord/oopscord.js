@@ -1,10 +1,10 @@
 import { ApplicationCommandType, ButtonStyle, TextInputStyle } from "discord.js";
 import { describe, expect, it, vi } from "vitest";
-import { AddSubcommand, Button, Command, ContextMenu, IntegerOptionInjection, Interaction, Modal, ModalLabel, Private, Run, StringOption, StringOptionInjection, Subcommand, TextInputFieldInjection } from "../src";
-import { createApp, interaction, resolveOptions } from "./helpers";
+import { AddSubcommand, Button, Command, ContextMenu, IntegerOption, Interaction, Modal, ModalLabel, Private, Run, StringOption, Subcommand, TextInputFieldInjection } from "../src";
+import { decorateMethod, createApp, interaction, resolveOptions } from "./helpers";
 
 function run(constructor: any) {
-    Run(constructor.prototype, "run", Object.getOwnPropertyDescriptor(constructor.prototype, "run")!);
+    decorateMethod(constructor, "run", Run);
     return constructor;
 }
 
@@ -39,12 +39,13 @@ describe("interaction routing", () => {
         expect(seen).toEqual(["global", "private", "global"]);
     });
 
-    it("injects sparse constructor arguments and preserves resolver method binding", async () => {
+    it("injects option properties and preserves resolver method binding", async () => {
         let received: unknown;
-        class Example { constructor(_unused: unknown, value: string) { received = value; } run() {} }
+        class Example {
+            @StringOption({ description: "Value" }) value!: string;
+            run() { received = this.value; }
+        }
         Command({ name: "inject", description: "Inject" })(run(Example));
-        StringOption({ name: "value", description: "Value" })(Example);
-        StringOptionInjection("value")(Example, undefined, 1);
         const { client } = createApp([Example]);
         await dispatch(client, interaction("chat", { commandName: "inject", options: resolveOptions(client, [{ name: "value", type: 3, value: "OK" }]) }));
         expect(received).toBe("OK");
@@ -82,11 +83,13 @@ describe("interaction routing", () => {
 
     it("injects modal text fields independently of the label ID", async () => {
         let received: unknown;
-        class Example { constructor(_itr: unknown, text: string) { received = text; } run() {} }
+        class Example {
+            @Interaction itr!: unknown;
+            @TextInputFieldInjection("field") text!: string;
+            run() { received = this.text; }
+        }
         Modal({ customId: "modal", title: "Modal" })(run(Example));
         ModalLabel({ customId: "label", label: "Text", component: { type: "text_input", customId: "field", style: TextInputStyle.Short } })(Example);
-        Interaction(Example, undefined, 0);
-        TextInputFieldInjection("field")(Example, undefined, 1);
         const { client } = createApp([], [Example]);
         await dispatch(client, interaction("modal", { customId: "modal", fields: { getTextInputValue: () => "Submitted" } }));
         expect(received).toBe("Submitted");
@@ -94,12 +97,10 @@ describe("interaction routing", () => {
 });
 
 describe("startup validation", () => {
-    it("rejects option injections with incompatible types", () => {
-        class Example { run() {} }
-        Command({ name: "example", description: "Example" })(run(Example));
-        StringOption({ name: "value", description: "Value" })(Example);
-        IntegerOptionInjection("value")(Example, undefined, 0);
-        expect(() => createApp([Example])).toThrow("option injection type mismatch");
+    it("rejects command option properties on component handlers", () => {
+        class Example { @IntegerOption({ description: "Value" }) value!: number; run() {} }
+        Button({ customId: "example", label: "Example", style: ButtonStyle.Primary })(run(Example));
+        expect(() => createApp([], [Example])).toThrow("option properties require a slash command");
     });
 
     it("rejects missing run methods", () => {
@@ -118,9 +119,8 @@ describe("startup validation", () => {
     });
 
     it("rejects invalid field injections and missing test guilds", () => {
-        class Example { run() {} }
+        class Example { @TextInputFieldInjection("missing") value!: string; run() {} }
         Modal({ customId: "modal", title: "Modal" })(run(Example));
-        TextInputFieldInjection("missing")(Example, undefined, 0);
         expect(() => createApp([], [Example])).toThrow("invalid modal field injection");
         expect(() => createApp([], [], [], { test: { enable: true, guild: null } })).toThrow("guild ID");
     });

@@ -1,20 +1,22 @@
 import { ButtonStyle } from "discord.js";
 import { describe, expect, it, vi } from "vitest";
 import { Button, CustomId, CustomIdInjection, Run } from "../src";
-import { createApp, interaction } from "./helpers";
+import { decorateMethod, createApp, interaction } from "./helpers";
 
 function button(Handler: any, id: string) {
     Button({ customId: id, label: "Close", style: ButtonStyle.Primary })(Handler);
-    Run(Handler.prototype, "run", Object.getOwnPropertyDescriptor(Handler.prototype, "run")!);
+    decorateMethod(Handler, "run", Run);
 }
 
 describe("custom ID patterns", () => {
     it("captures and injects named parameters", async () => {
         const seen = vi.fn();
-        class Example { constructor(_itr: unknown, readonly ticket: string) {} run() { seen(this.ticket); } }
+        class Example {
+            @CustomIdInjection("ticketId") ticket!: string;
+            run() { seen(this.ticket); }
+        }
         button(Example, "ticket:close");
         CustomId("ticket:close:{ticketId}")(Example);
-        CustomIdInjection("ticketId")(Example, undefined, 1);
         const { client } = createApp([], [Example]);
         client.emit("interactionCreate", interaction("button", { customId: "ticket:close:123" }));
         await vi.waitFor(() => expect(seen).toHaveBeenCalledWith("123"));
@@ -42,10 +44,9 @@ describe("custom ID patterns", () => {
     });
 
     it("rejects undeclared injection names", () => {
-        class Example { run() {} }
+        class Example { @CustomIdInjection("missing") value!: string; run() {} }
         button(Example, "example");
         CustomId("ticket:close:{id}")(Example);
-        CustomIdInjection("missing")(Example, undefined, 0);
         expect(() => createApp([], [Example])).toThrow("unknown custom ID parameter");
     });
 });

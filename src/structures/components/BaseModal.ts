@@ -1,3 +1,4 @@
+import { getMetadata } from "../decorators/Metadata";
 import { CheckboxBuilder, CheckboxGroupBuilder, ComponentType, LabelBuilder, MessageFlags, ModalBuilder, ModalSubmitFields, ModalSubmitInteraction, RadioGroupBuilder, RepliableInteraction, StringSelectMenuBuilder, TextDisplayBuilder, TextInputBuilder } from "discord.js";
 import { MODAL_COMPONENTS_KEY, MODAL_OPTIONS_KEY, ModalComponentBuilder, ModalComponentData, ModalOptions } from "..";
 import crypto from "node:crypto";
@@ -17,8 +18,8 @@ export type ModalValueOverride = StringSelectValueOverride | TextInputValueOverr
  * 
  * @example
  * ```ts
- * import { ModalSubmitInteraction } from "discord.js";
- * import { Modal, BaseModal, Interaction, Run } from "oopscord.js";
+ * import { ModalSubmitInteraction, TextInputStyle } from "discord.js";
+ * import { Modal, ModalLabel, BaseModal, Interaction, Run, TextInputFieldInjection } from "oopscord.js";
  * 
  * ＠Modal({
  *     customId: "my_modal",
@@ -30,10 +31,12 @@ export type ModalValueOverride = StringSelectValueOverride | TextInputValueOverr
  *     component: { type: "text_input", customId: "my_text_input", style: TextInputStyle.Short, placeholder: "Enter something...", required: true }
  * })
  * class MyModal extends BaseModal {
- *     constructor(＠Interaction readonly interaction: ModalSubmitInteraction, ＠TextInputFieldInjection("my_text_input") readonly textInputValue: string) {
- *        super();
- *     }
- * 
+ *     ＠Interaction
+ *     interaction!: ModalSubmitInteraction;
+ *
+ *     ＠TextInputFieldInjection("my_text_input")
+ *     textInputValue!: string;
+ *
  *     ＠Run
  *     async run() {
  *         await this.interaction.reply(`You entered: ${this.textInputValue}`);
@@ -44,17 +47,17 @@ export type ModalValueOverride = StringSelectValueOverride | TextInputValueOverr
 export class BaseModal {
     /** Creates an independent builder from the decorated template. */
     static getModal(): ModalBuilder {
-        const options = Reflect.getMetadata(MODAL_OPTIONS_KEY, this) as ModalOptions | undefined;
-        const components = [...(Reflect.getMetadata(MODAL_COMPONENTS_KEY, this) as ModalComponentData[] ?? [])].reverse();
+        const options = getMetadata(MODAL_OPTIONS_KEY, this) as ModalOptions | undefined;
+        const components = [...(getMetadata(MODAL_COMPONENTS_KEY, this) as ModalComponentData[] ?? [])].reverse();
         if (!options) throw new TypeError("Failed to get the modal options.");
         return ModalBuilder.from(create(options, components.map(c => c.component)).toJSON());
     }
 
     /** Overrides a copy of the template; label IDs and inner field IDs are distinct. */
     static override(options: Partial<ModalOptions> = {}, ...values: ModalValueOverride[]): ModalBuilder {
-        const defaults = Reflect.getMetadata(MODAL_OPTIONS_KEY, this) as ModalOptions | undefined;
+        const defaults = getMetadata(MODAL_OPTIONS_KEY, this) as ModalOptions | undefined;
         if (!defaults) throw new TypeError("Failed to get the modal options.");
-        const components = [...(Reflect.getMetadata(MODAL_COMPONENTS_KEY, this) as ModalComponentData[] ?? [])].reverse();
+        const components = [...(getMetadata(MODAL_COMPONENTS_KEY, this) as ModalComponentData[] ?? [])].reverse();
         const builders = components.map(({ customId, component }) => {
             if (component instanceof TextDisplayBuilder) {
                 const copy = new TextDisplayBuilder(component.toJSON());

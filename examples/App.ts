@@ -4,7 +4,8 @@ import { BaseDiscordModule, Command, CommandModule, Context, DiscordApp, Discord
 
 @Command({ name: "ping", description: "Check whether the bot is online" })
 class Ping {
-    constructor(@Context readonly ctx: CommandContext<ChatInputCommandInteraction>) {}
+    @Context
+    ctx!: CommandContext<ChatInputCommandInteraction>;
 
     @Run
     async run() {

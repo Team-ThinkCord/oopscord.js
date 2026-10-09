@@ -1,3 +1,4 @@
+import { getMetadata } from "../decorators/Metadata";
 import { ChannelSelectMenuBuilder, MentionableSelectMenuBuilder, RoleSelectMenuBuilder, StringSelectMenuBuilder, UserSelectMenuBuilder } from "discord.js";
 import { BaseSelectMenuOptions, ChannelSelectMenuOptions, MentionableSelectMenuOptions, RoleSelectMenuOptions, SELECT_MENU_OPTIONS_KEY, SELECT_MENU_TYPE_KEY, StringSelectMenuOptions, UserSelectMenuOptions } from "..";
 import { Util } from "../../utils/Util";
@@ -26,10 +27,9 @@ import { Util } from "../../utils/Util";
  *     ]
  * })
  * class MySelectMenu extends BaseSelectMenu {
- *     constructor(＠Interaction readonly interaction: StringSelectMenuInteraction) {
- *         super();
- *     }
- * 
+ *     ＠Interaction
+ *     interaction!: StringSelectMenuInteraction;
+ *
  *     ＠Run
  *     async run() {
  *         await this.interaction.reply(`You selected: ${this.interaction.values.join(", ")}`);
@@ -40,8 +40,8 @@ import { Util } from "../../utils/Util";
 export class BaseSelectMenu {
     /** Returns a new {@link SelectMenuBuilder} that was created from the select menu options. */
     static getSelectMenu() {
-        const type = Reflect.getMetadata(SELECT_MENU_TYPE_KEY, this) as SelectMenuKind;
-        const options = Reflect.getMetadata(SELECT_MENU_OPTIONS_KEY, this) as BaseSelectMenuOptions;
+        const type = getMetadata(SELECT_MENU_TYPE_KEY, this) as SelectMenuKind;
+        const options = getMetadata(SELECT_MENU_OPTIONS_KEY, this) as BaseSelectMenuOptions;
 
         if (!options) throw new TypeError("Failed to get the select menu.");
 
@@ -55,8 +55,8 @@ export class BaseSelectMenu {
      * @param values The component values to merge with the default components. The `customId` property is used to match the values with the correct components, and the `type` property is used to determine which type of component the value is for.
      */
     static override<K extends SelectMenuKind>(options: Partial<OptionsFromKind<K>> = {}, ...values: { label: string, value: string, description?: string, emoji?: string }[]): BuilderFor<K> {
-        const type = Reflect.getMetadata(SELECT_MENU_TYPE_KEY, this) as K;
-        const currentOptions = Reflect.getMetadata(SELECT_MENU_OPTIONS_KEY, this) as OptionsFromKind<K>;
+        const type = getMetadata(SELECT_MENU_TYPE_KEY, this) as K;
+        const currentOptions = getMetadata(SELECT_MENU_OPTIONS_KEY, this) as OptionsFromKind<K>;
         const selectMenu = new GenericSelectMenu(type);
 
         if (!currentOptions) throw new TypeError("Failed to get the select menu options.");

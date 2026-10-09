@@ -1,3 +1,4 @@
+import { assertHandlerMethod, classDecorator, requireMetadata, StandardClassDecorator } from "./Metadata";
 import { ClientEvents } from "discord.js";
 import { EVENT_MODULE_LISTENERS_KEY, INTERNAL_EVENTS_KEY, MODULE_TYPE_KEY, ModuleType } from "./Constants";
 import { DiscordModuleEvents } from "./DiscordModuleDecorator";
@@ -27,11 +28,11 @@ export interface EventModuleOptions {
  * class MyModule {}
  * ```
  */
-export function EventModule(options: EventModuleOptions): ClassDecorator {
-    return function<TFunction extends Function>(constructor: TFunction) {
-        Reflect.defineMetadata(MODULE_TYPE_KEY, ModuleType.EVENT, constructor);
-        Reflect.defineMetadata(EVENT_MODULE_LISTENERS_KEY, options.listeners ?? [], constructor);
-    }
+export function EventModule(options: EventModuleOptions): StandardClassDecorator {
+    return classDecorator(metadata => {
+        metadata[MODULE_TYPE_KEY] = ModuleType.EVENT;
+        metadata[EVENT_MODULE_LISTENERS_KEY] = options.listeners ?? [];
+    });
 }
 
 /**
@@ -50,12 +51,12 @@ export function EventModule(options: EventModuleOptions): ClassDecorator {
  * }
  * ```
  */
-export function EventHandler(eventName: keyof ClientEvents): MethodDecorator {
-    return function<T>(target: Object, propertyKey: string | symbol, propertyDescriptor: TypedPropertyDescriptor<T>) {
-        const events: DiscordModuleEvents[] = [...(Reflect.getMetadata(INTERNAL_EVENTS_KEY, target.constructor) ?? [])];
-
-        events.push({ eventName, methodName: propertyKey as string });
-
-        Reflect.defineMetadata(INTERNAL_EVENTS_KEY, events, target.constructor);
-    }
+export function EventHandler(eventName: keyof ClientEvents) {
+    return <This, Value extends (this: This, ...args: any[]) => any>(_value: Value, context: ClassMethodDecoratorContext<This, Value>): void => {
+        assertHandlerMethod(context);
+        const metadata = requireMetadata(context);
+        const events = [...(metadata[INTERNAL_EVENTS_KEY] as DiscordModuleEvents[] ?? [])];
+        events.push({ eventName, methodName: context.name });
+        metadata[INTERNAL_EVENTS_KEY] = events;
+    };
 }

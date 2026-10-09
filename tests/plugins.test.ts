@@ -1,12 +1,12 @@
 import { ButtonStyle, Client } from "discord.js";
 import { describe, expect, it, vi } from "vitest";
 import { Button, Cooldown, Plugin, Run } from "../src";
-import { createApp, interaction } from "./helpers";
+import { decorateMethod, createApp, interaction } from "./helpers";
 
 function handler(callback: () => unknown) {
     class Example { run() { return callback(); } }
     Button({ customId: "example", label: "Example", style: ButtonStyle.Primary })(Example);
-    Run(Example.prototype, "run", Object.getOwnPropertyDescriptor(Example.prototype, "run")!);
+    decorateMethod(Example, "run", Run);
     return Example;
 }
 
@@ -15,8 +15,8 @@ describe("plugin lifecycle", () => {
         const called = vi.fn();
         const Example = handler(called);
         Cooldown(60_000)(Example);
-        const onBeforeInteraction = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
-        const { app, client } = createApp([], [Example], [], {}, { plugins: [{ onBeforeInteraction }] });
+        const prefix = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
+        const { app, client } = createApp([], [Example], [], {}, { plugins: [{ prefix }] });
         const reply = vi.fn().mockResolvedValue(undefined);
         client.emit("interactionCreate", interaction("button", { customId: "example", reply }));
         await vi.waitFor(() => expect(reply).toHaveBeenCalledOnce());
@@ -28,17 +28,17 @@ describe("plugin lifecycle", () => {
     it("initializes once and surrounds execution with awaited hooks", async () => {
         const order: string[] = [];
         class ExamplePlugin extends Plugin {
-            async onInit() { order.push("init"); }
-            async onBeforeInteraction() { order.push("before"); }
-            async onAfterInteraction() { order.push("after"); }
-            async onStop() { order.push("stop"); }
+            async onEnable() { order.push("enable"); }
+            async prefix() { order.push("prefix"); }
+            async postfix() { order.push("postfix"); }
+            async onDisable() { order.push("disable"); }
         }
         const { app, client } = createApp([], [handler(() => order.push("run"))], [], {}, { plugins: [new ExamplePlugin()] });
         await Promise.all([app.initialize(), app.initialize()]);
         client.emit("interactionCreate", interaction("button", { customId: "example" }));
-        await vi.waitFor(() => expect(order).toEqual(["init", "before", "run", "after"]));
+        await vi.waitFor(() => expect(order).toEqual(["enable", "prefix", "run", "postfix"]));
         await app.stop();
-        expect(order).toEqual(["init", "before", "run", "after", "stop"]);
+        expect(order).toEqual(["enable", "prefix", "run", "postfix", "disable"]);
     });
 
     it("reports handler errors and isolates errors in error hooks", async () => {
@@ -52,7 +52,7 @@ describe("plugin lifecycle", () => {
 
     it("allows a before hook to prevent execution", async () => {
         const called = vi.fn();
-        const { app, client } = createApp([], [handler(called)], [], {}, { plugins: [{ onBeforeInteraction: async () => false }] });
+        const { app, client } = createApp([], [handler(called)], [], {}, { plugins: [{ prefix: async () => false }] });
         const reply = vi.fn().mockResolvedValue(undefined);
         client.emit("interactionCreate", interaction("button", { customId: "example", reply }));
         await vi.waitFor(() => expect(reply).toHaveBeenCalledOnce());
@@ -64,25 +64,25 @@ describe("plugin lifecycle", () => {
         let finish!: () => void;
         const pending = new Promise<void>(resolve => { finish = resolve; });
         const called = vi.fn(() => pending);
-        const onStop = vi.fn();
+        const onDisable = vi.fn();
         const destroy = vi.spyOn(Client.prototype, "destroy").mockResolvedValue(undefined);
-        const { app, client } = createApp([], [handler(called)], [], {}, { plugins: [{ onStop }] });
+        const { app, client } = createApp([], [handler(called)], [], {}, { plugins: [{ onDisable }] });
         client.emit("interactionCreate", interaction("button", { customId: "example" }));
         await vi.waitFor(() => expect(called).toHaveBeenCalledOnce());
         const stopping = app.stop();
         expect(client.listenerCount("interactionCreate")).toBe(0);
-        expect(onStop).not.toHaveBeenCalled();
+        expect(onDisable).not.toHaveBeenCalled();
         finish();
         await stopping;
         await app.stop();
-        expect(onStop).toHaveBeenCalledOnce();
+        expect(onDisable).toHaveBeenCalledOnce();
         expect(destroy).toHaveBeenCalledOnce();
         await expect(app.initialize()).rejects.toThrow("stopped");
     });
 
     it("destroys the client even when a stop hook fails", async () => {
         const destroy = vi.spyOn(Client.prototype, "destroy").mockResolvedValue(undefined);
-        const { app } = createApp([], [], [], {}, { plugins: [{ onStop: async () => { throw new Error("stop failed"); } }] });
+        const { app } = createApp([], [], [], {}, { plugins: [{ onDisable: async () => { throw new Error("stop failed"); } }] });
         await app.initialize();
         await expect(app.stop()).rejects.toThrow("shutdown failed");
         expect(destroy).toHaveBeenCalledOnce();

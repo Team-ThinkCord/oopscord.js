@@ -1,7 +1,9 @@
+import { classDecorator, StandardClassDecorator } from "./Metadata";
 import { ChannelSelectMenuBuilder, CheckboxBuilder, CheckboxGroupBuilder, ComponentEmojiResolvable, FileUploadBuilder, LabelBuilder, MentionableSelectMenuBuilder, RadioGroupBuilder, RoleSelectMenuBuilder, StringSelectMenuBuilder, TextDisplayBuilder, TextInputBuilder, UserSelectMenuBuilder } from "discord.js";
 import { ButtonStyle, ChannelType, TextInputStyle } from "discord-api-types/v10";
-import { BUTTON_OPTIONS_KEY, INTERACTION_TYPE_KEY, MESSAGE_COMPONENT_MODULE_COMPONENTS_KEY, MODAL_COMPONENTS_KEY, MODAL_TEXT_INPUT_VALUE_INDEX_KEY, MODAL_OPTIONS_KEY, MODULE_TYPE_KEY, ModuleType, SELECT_MENU_OPTIONS_KEY, SELECT_MENU_TYPE_KEY, MODAL_SELECT_MENU_VALUE_INDEX_KEY, MODAL_FILE_UPLOAD_VALUE_INDEX_KEY } from ".";
+import { BUTTON_OPTIONS_KEY, INTERACTION_TYPE_KEY, MESSAGE_COMPONENT_MODULE_COMPONENTS_KEY, MODAL_COMPONENTS_KEY, MODAL_OPTIONS_KEY, MODULE_TYPE_KEY, ModuleType, SELECT_MENU_OPTIONS_KEY, SELECT_MENU_TYPE_KEY } from "./Constants";
 import { InteractionType } from "../Constants";
+import { InjectionDecorator, injectionDecorator, ModalFieldType } from "./InjectionMetadata";
 
 type DistributiveOmit<T, K extends keyof T> = T extends unknown ? Omit<T, K> : never;
 
@@ -52,80 +54,70 @@ type ModalComponentBase =
 
 export type ModalLabelComponent = DistributiveOmit<ModalComponentBase & { required?: boolean, disabled?: never }, "disabled">;
 
-export type FieldIndex = { index: number, customId: string }
-export type TextInputFieldIndex = FieldIndex & { type: "text_input" }
-export type SelectMenuFieldIndex = FieldIndex & { type: "select_menu" }
-export type FileUploadFieldIndex = FieldIndex & { type: "file_upload" }
-export type RadioGroupFieldIndex = FieldIndex & { type: "radio_group" }
-export type CheckboxFieldIndex = FieldIndex & { type: "checkbox" }
-export type CheckboxGroupFieldIndex = FieldIndex & { type: "checkbox_group" }
-
-export type ModalFieldIndex = TextInputFieldIndex | SelectMenuFieldIndex | FileUploadFieldIndex | RadioGroupFieldIndex | CheckboxFieldIndex | CheckboxGroupFieldIndex;
-
-export function MessageComponentModule(options: MessageComponentModuleOptions) {
-    return function<T extends Function>(constructor: T) {
-        Reflect.defineMetadata(MODULE_TYPE_KEY, ModuleType.MESSAGE_COMPONENT, constructor);
-        Reflect.defineMetadata(MESSAGE_COMPONENT_MODULE_COMPONENTS_KEY, options.components ?? [], constructor);
-    }
+export function MessageComponentModule(options: MessageComponentModuleOptions): StandardClassDecorator {
+    return classDecorator(metadata => {
+        metadata[MODULE_TYPE_KEY] = ModuleType.MESSAGE_COMPONENT;
+        metadata[MESSAGE_COMPONENT_MODULE_COMPONENTS_KEY] = options.components ?? [];
+    });
 }
 
-export function Button(options: ButtonOptions) {
-    return function<T extends Function>(constructor: T) {
-        Reflect.defineMetadata(INTERACTION_TYPE_KEY, InteractionType.BUTTON, constructor);
-        Reflect.defineMetadata(BUTTON_OPTIONS_KEY, options, constructor);
-    }
+export function Button(options: ButtonOptions): StandardClassDecorator {
+    return classDecorator(metadata => {
+        metadata[INTERACTION_TYPE_KEY] = InteractionType.BUTTON;
+        metadata[BUTTON_OPTIONS_KEY] = options;
+    });
 }
 
-export function StringSelectMenu(options: StringSelectMenuOptions) {
-    return function<T extends Function>(constructor: T) {
-        Reflect.defineMetadata(INTERACTION_TYPE_KEY, InteractionType.SELECT_MENU, constructor);
-        Reflect.defineMetadata(SELECT_MENU_TYPE_KEY, "string", constructor);
-        Reflect.defineMetadata(SELECT_MENU_OPTIONS_KEY, options, constructor);
-    }
+export function StringSelectMenu(options: StringSelectMenuOptions): StandardClassDecorator {
+    return classDecorator(metadata => {
+        metadata[INTERACTION_TYPE_KEY] = InteractionType.SELECT_MENU;
+        metadata[SELECT_MENU_TYPE_KEY] = "string";
+        metadata[SELECT_MENU_OPTIONS_KEY] = options;
+    });
 }
 
-export function UserSelectMenu(options: UserSelectMenuOptions) {
-    return function<T extends Function>(constructor: T) {
-        Reflect.defineMetadata(INTERACTION_TYPE_KEY, InteractionType.SELECT_MENU, constructor);
-        Reflect.defineMetadata(SELECT_MENU_TYPE_KEY, "user", constructor);
-        Reflect.defineMetadata(SELECT_MENU_OPTIONS_KEY, options, constructor);
-    }
+export function UserSelectMenu(options: UserSelectMenuOptions): StandardClassDecorator {
+    return classDecorator(metadata => {
+        metadata[INTERACTION_TYPE_KEY] = InteractionType.SELECT_MENU;
+        metadata[SELECT_MENU_TYPE_KEY] = "user";
+        metadata[SELECT_MENU_OPTIONS_KEY] = options;
+    });
 }
 
-export function ChannelSelectMenu(options: ChannelSelectMenuOptions) {
-    return function<T extends Function>(constructor: T) {
-        Reflect.defineMetadata(INTERACTION_TYPE_KEY, InteractionType.SELECT_MENU, constructor);
-        Reflect.defineMetadata(SELECT_MENU_TYPE_KEY, "channel", constructor);
-        Reflect.defineMetadata(SELECT_MENU_OPTIONS_KEY, options, constructor);
-    }
+export function ChannelSelectMenu(options: ChannelSelectMenuOptions): StandardClassDecorator {
+    return classDecorator(metadata => {
+        metadata[INTERACTION_TYPE_KEY] = InteractionType.SELECT_MENU;
+        metadata[SELECT_MENU_TYPE_KEY] = "channel";
+        metadata[SELECT_MENU_OPTIONS_KEY] = options;
+    });
 }
 
-export function RoleSelectMenu(options: RoleSelectMenuOptions) {
-    return function<T extends Function>(constructor: T) {
-        Reflect.defineMetadata(INTERACTION_TYPE_KEY, InteractionType.SELECT_MENU, constructor);
-        Reflect.defineMetadata(SELECT_MENU_TYPE_KEY, "role", constructor);
-        Reflect.defineMetadata(SELECT_MENU_OPTIONS_KEY, options, constructor);
-    }
+export function RoleSelectMenu(options: RoleSelectMenuOptions): StandardClassDecorator {
+    return classDecorator(metadata => {
+        metadata[INTERACTION_TYPE_KEY] = InteractionType.SELECT_MENU;
+        metadata[SELECT_MENU_TYPE_KEY] = "role";
+        metadata[SELECT_MENU_OPTIONS_KEY] = options;
+    });
 }
 
-export function MentionableSelectMenu(options: MentionableSelectMenuOptions) {
-    return function<T extends Function>(constructor: T) {
-        Reflect.defineMetadata(INTERACTION_TYPE_KEY, InteractionType.SELECT_MENU, constructor);
-        Reflect.defineMetadata(SELECT_MENU_TYPE_KEY, "mentionable", constructor);
-        Reflect.defineMetadata(SELECT_MENU_OPTIONS_KEY, options, constructor);
-    }
+export function MentionableSelectMenu(options: MentionableSelectMenuOptions): StandardClassDecorator {
+    return classDecorator(metadata => {
+        metadata[INTERACTION_TYPE_KEY] = InteractionType.SELECT_MENU;
+        metadata[SELECT_MENU_TYPE_KEY] = "mentionable";
+        metadata[SELECT_MENU_OPTIONS_KEY] = options;
+    });
 }
 
-export function Modal(options: ModalOptions) {
-    return function<T extends Function>(constructor: T) {
-        Reflect.defineMetadata(INTERACTION_TYPE_KEY, InteractionType.MODAL_SUBMIT, constructor);
-        Reflect.defineMetadata(MODAL_OPTIONS_KEY, options, constructor);
-    }
+export function Modal(options: ModalOptions): StandardClassDecorator {
+    return classDecorator(metadata => {
+        metadata[INTERACTION_TYPE_KEY] = InteractionType.MODAL_SUBMIT;
+        metadata[MODAL_OPTIONS_KEY] = options;
+    });
 }
 
-export function ModalLabel(options: ModalLabelOptions) {
-    return function<T extends Function>(constructor: T) {
-        const components = [...(Reflect.getMetadata(MODAL_COMPONENTS_KEY, constructor) as ModalComponentData[] ?? [])];
+export function ModalLabel(options: ModalLabelOptions): StandardClassDecorator {
+    return classDecorator(metadata => {
+        const components = [...(metadata[MODAL_COMPONENTS_KEY] as ModalComponentData[] ?? [])];
 
         const label = new LabelBuilder();
 
@@ -271,79 +263,53 @@ export function ModalLabel(options: ModalLabelOptions) {
 
         components.push({ customId: options.customId, component: label, outerType: "label", innerType: component.type });
 
-        Reflect.defineMetadata(MODAL_COMPONENTS_KEY, components, constructor);
-    }
+        metadata[MODAL_COMPONENTS_KEY] = components;
+    });
 }
 
-export function ModalTextDisplay(options: ModalTextDisplay) {
-    return function<T extends Function>(constructor: T) {
-        const components = [...(Reflect.getMetadata(MODAL_COMPONENTS_KEY, constructor) as ModalComponentData[] ?? [])];
+export function ModalTextDisplay(options: ModalTextDisplay): StandardClassDecorator {
+    return classDecorator(metadata => {
+        const components = [...(metadata[MODAL_COMPONENTS_KEY] as ModalComponentData[] ?? [])];
 
         const textDisplay = new TextDisplayBuilder()
             .setContent(options.content);
 
         components.push({ customId: options.customId, component: textDisplay, outerType: "text_display" });
 
-        Reflect.defineMetadata(MODAL_COMPONENTS_KEY, components, constructor);
-    }
+        metadata[MODAL_COMPONENTS_KEY] = components;
+    });
 }
 
-export function TextInputFieldInjection(customId: string) {
-    return function (target: Object, _propertyKey: string | symbol | undefined, parameterIndex: number) {
-        const fields = [...(Reflect.getMetadata(MODAL_TEXT_INPUT_VALUE_INDEX_KEY, target) as ModalFieldIndex[] ?? [])];
-
-        fields.push({ index: parameterIndex, customId, type: "text_input" });
-
-        Reflect.defineMetadata(MODAL_TEXT_INPUT_VALUE_INDEX_KEY, fields, target);
-    }
+function modalFieldInjection(customId: string, type: ModalFieldType): InjectionDecorator {
+    return injectionDecorator({ kind: "modal_field", customId, type });
 }
 
-export function SelectMenuFieldInjection(customId: string) {
-    return function (target: Object, _propertyKey: string | symbol | undefined, parameterIndex: number) {
-        const fields = [...(Reflect.getMetadata(MODAL_SELECT_MENU_VALUE_INDEX_KEY, target) as ModalFieldIndex[] ?? [])];
-
-        fields.push({ index: parameterIndex, customId, type: "select_menu" });
-
-        Reflect.defineMetadata(MODAL_SELECT_MENU_VALUE_INDEX_KEY, fields, target);
-    }
+/** Injects a submitted text input into an instance field. */
+export function TextInputFieldInjection(customId: string): InjectionDecorator {
+    return modalFieldInjection(customId, "text_input");
 }
 
-export function FileUploadFieldInjection(customId: string) {
-    return function (target: Object, _propertyKey: string | symbol | undefined, parameterIndex: number) {
-        const fields = [...(Reflect.getMetadata(MODAL_FILE_UPLOAD_VALUE_INDEX_KEY, target) as ModalFieldIndex[] ?? [])];
-
-        fields.push({ index: parameterIndex, customId, type: "file_upload" });
-
-        Reflect.defineMetadata(MODAL_FILE_UPLOAD_VALUE_INDEX_KEY, fields, target);
-    }
+/** Injects a submitted select menu's values into an instance field. */
+export function SelectMenuFieldInjection(customId: string): InjectionDecorator {
+    return modalFieldInjection(customId, "select_menu");
 }
 
-export function RadioGroupFieldInjection(customId: string) {
-    return function (target: Object, _propertyKey: string | symbol | undefined, parameterIndex: number) {
-        const fields = [...(Reflect.getMetadata(MODAL_SELECT_MENU_VALUE_INDEX_KEY, target) as ModalFieldIndex[] ?? [])];
-
-        fields.push({ index: parameterIndex, customId, type: "radio_group" });
-
-        Reflect.defineMetadata(MODAL_SELECT_MENU_VALUE_INDEX_KEY, fields, target);
-    }
+/** Injects submitted files into an instance field. */
+export function FileUploadFieldInjection(customId: string): InjectionDecorator {
+    return modalFieldInjection(customId, "file_upload");
 }
 
-export function CheckboxFieldInjection(customId: string) {
-    return function (target: Object, _propertyKey: string | symbol | undefined, parameterIndex: number) {
-        const fields = [...(Reflect.getMetadata(MODAL_SELECT_MENU_VALUE_INDEX_KEY, target) as ModalFieldIndex[] ?? [])];
-
-        fields.push({ index: parameterIndex, customId, type: "checkbox" });
-
-        Reflect.defineMetadata(MODAL_SELECT_MENU_VALUE_INDEX_KEY, fields, target);
-    }
+/** Injects a submitted radio group's value into an instance field. */
+export function RadioGroupFieldInjection(customId: string): InjectionDecorator {
+    return modalFieldInjection(customId, "radio_group");
 }
 
-export function CheckboxGroupFieldInjection(customId: string) {
-    return function (target: Object, _propertyKey: string | symbol | undefined, parameterIndex: number) {
-        const fields = [...(Reflect.getMetadata(MODAL_SELECT_MENU_VALUE_INDEX_KEY, target) as ModalFieldIndex[] ?? [])];
+/** Injects a submitted checkbox's value into an instance field. */
+export function CheckboxFieldInjection(customId: string): InjectionDecorator {
+    return modalFieldInjection(customId, "checkbox");
+}
 
-        fields.push({ index: parameterIndex, customId, type: "checkbox_group" });
-
-        Reflect.defineMetadata(MODAL_SELECT_MENU_VALUE_INDEX_KEY, fields, target);
-    }
+/** Injects a submitted checkbox group's values into an instance field. */
+export function CheckboxGroupFieldInjection(customId: string): InjectionDecorator {
+    return modalFieldInjection(customId, "checkbox_group");
 }

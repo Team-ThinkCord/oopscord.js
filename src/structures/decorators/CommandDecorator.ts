@@ -1,65 +1,67 @@
-import { ApplicationCommandOptionAllowedChannelTypes, CommandInteractionOptionResolver, ContextMenuCommandType, SlashCommandAttachmentOption, SlashCommandBooleanOption, SlashCommandChannelOption, SlashCommandIntegerOption, SlashCommandMentionableOption, SlashCommandNumberOption, SlashCommandRoleOption, SlashCommandStringOption, SlashCommandSubcommandBuilder, SlashCommandSubcommandGroupBuilder, SlashCommandUserOption, ToAPIApplicationCommandOptions } from "discord.js";
+import { classDecorator, getMetadata, StandardClassDecorator } from "./Metadata";
+import { ApplicationCommandOptionAllowedChannelTypes, ContextMenuCommandType, SlashCommandAttachmentOption, SlashCommandBooleanOption, SlashCommandChannelOption, SlashCommandIntegerOption, SlashCommandMentionableOption, SlashCommandNumberOption, SlashCommandRoleOption, SlashCommandStringOption, SlashCommandSubcommandBuilder, SlashCommandSubcommandGroupBuilder, SlashCommandUserOption, ToAPIApplicationCommandOptions } from "discord.js";
 import { ChannelType, APIApplicationCommandOptionChoice, ApplicationIntegrationType } from "discord-api-types/v10";
-import { COMMAND_DESCRIPTION_KEY, COMMAND_NAME_KEY, COMMAND_PRIVATE_GUILD_KEY, COMMAND_PRIVATE_KEY, COMMAND_OPTIONS_KEY, OPTIONS_PARAMETER_INDEX_KEY, INTERACTION_TYPE_KEY, COMMAND_SUBCOMMANDS_KEY, COMMAND_SUBCOMMAND_GROUPS_KEY, MODULE_TYPE_KEY, ModuleType, COMMAND_MODULE_COMMANDS_KEY, INTERACTION_INTEGRATION_TYPES_KEY, CONTEXT_MENU_TYPE_KEY } from "./Constants";
+import { COMMAND_DESCRIPTION_KEY, COMMAND_NAME_KEY, COMMAND_PRIVATE_GUILD_KEY, COMMAND_PRIVATE_KEY, COMMAND_OPTIONS_KEY, INTERACTION_TYPE_KEY, COMMAND_SUBCOMMANDS_KEY, COMMAND_SUBCOMMAND_GROUPS_KEY, MODULE_TYPE_KEY, ModuleType, COMMAND_MODULE_COMMANDS_KEY, INTERACTION_INTEGRATION_TYPES_KEY, CONTEXT_MENU_TYPE_KEY } from "./Constants";
 import { InteractionType, SlashCommandOptions } from "../Constants";
+import { InjectionDecorator, OptionGetter, registerInjection } from "./InjectionMetadata";
 
 export type CommandModuleOptions = { commands?: (new (...args: any[]) => any)[] }
 export type CommandOptions = { name: string, description: string }
 export type ContextMenuOptions = { name: string, type: ContextMenuCommandType }
-export type BaseOptions = { name: string, description: string, required?: boolean }
+/** Option names default to the decorated property name. Optional values are injected as null. */
+export type BaseOptions = { name?: string, description: string, required?: boolean }
 export type OptionWithChoices<ValueType extends (string | number)> = BaseOptions & { choices: APIApplicationCommandOptionChoice<ValueType>[] }
 export type StringOptions = BaseOptions & { minLength?: number, maxLength?: number, autocomplete?: boolean }
 export type NumericOptions = BaseOptions & { minValue?: number, maxValue?: number, autocomplete?: boolean }
-export type ChannelOptions = BaseOptions & { channelTypes: ApplicationCommandOptionAllowedChannelTypes[] }
-export type OptionsIndex = { name: string, getMethod: keyof Omit<CommandInteractionOptionResolver, "getMessage" | "getFocused">, index: number };
+export type ChannelOptions = BaseOptions & { channelTypes?: ApplicationCommandOptionAllowedChannelTypes[] }
 
 // CommandModule decorator
-export function CommandModule(options: CommandModuleOptions): ClassDecorator {
-    return function <TFunction extends Function>(constructor: TFunction) {
-        Reflect.defineMetadata(MODULE_TYPE_KEY, ModuleType.COMMAND, constructor);
-        Reflect.defineMetadata(COMMAND_MODULE_COMMANDS_KEY, options.commands ?? [], constructor);
-    }
+export function CommandModule(options: CommandModuleOptions): StandardClassDecorator {
+    return classDecorator(metadata => {
+        metadata[MODULE_TYPE_KEY] = ModuleType.COMMAND;
+        metadata[COMMAND_MODULE_COMMANDS_KEY] = options.commands ?? [];
+    });
 }
 
-export function IntegrationTypes(...types: ApplicationIntegrationType[][] | ApplicationIntegrationType[]): ClassDecorator {
-    return function <TFunction extends Function>(constructor: TFunction) {
-        Reflect.defineMetadata(INTERACTION_INTEGRATION_TYPES_KEY, types.flat(), constructor);
-    }
+export function IntegrationTypes(...types: ApplicationIntegrationType[][] | ApplicationIntegrationType[]): StandardClassDecorator {
+    return classDecorator(metadata => {
+        metadata[INTERACTION_INTEGRATION_TYPES_KEY] = types.flat();
+    });
 }
 
 // Define command
-export function Command(option: CommandOptions): ClassDecorator {
-    return function <TFunction extends Function>(constructor: TFunction) {
-        Reflect.defineMetadata(INTERACTION_TYPE_KEY, InteractionType.CHAT_INPUT_COMMAND, constructor);
-        Reflect.defineMetadata(COMMAND_NAME_KEY, option.name, constructor);
-        Reflect.defineMetadata(COMMAND_DESCRIPTION_KEY, option.description, constructor);
-    }
+export function Command(option: CommandOptions): StandardClassDecorator {
+    return classDecorator(metadata => {
+        metadata[INTERACTION_TYPE_KEY] = InteractionType.CHAT_INPUT_COMMAND;
+        metadata[COMMAND_NAME_KEY] = option.name;
+        metadata[COMMAND_DESCRIPTION_KEY] = option.description;
+    });
 }
 
-export function Subcommand(option: CommandOptions): ClassDecorator {
-    return function <TFunction extends Function>(constructor: TFunction) {
-        Reflect.defineMetadata(INTERACTION_TYPE_KEY, InteractionType.CHAT_INPUT_COMMAND, constructor);
-        Reflect.defineMetadata(COMMAND_NAME_KEY, option.name, constructor);
-        Reflect.defineMetadata(COMMAND_DESCRIPTION_KEY, option.description, constructor);
-    }
+export function Subcommand(option: CommandOptions): StandardClassDecorator {
+    return classDecorator(metadata => {
+        metadata[INTERACTION_TYPE_KEY] = InteractionType.CHAT_INPUT_COMMAND;
+        metadata[COMMAND_NAME_KEY] = option.name;
+        metadata[COMMAND_DESCRIPTION_KEY] = option.description;
+    });
 }
 
-export function Private(guild: string) {
-    return function <TFunction extends Function>(constructor: TFunction) {
-        Reflect.defineMetadata(COMMAND_PRIVATE_KEY, true, constructor);
-        Reflect.defineMetadata(COMMAND_PRIVATE_GUILD_KEY, guild, constructor);
-    }
+export function Private(guild: string): StandardClassDecorator {
+    return classDecorator(metadata => {
+        metadata[COMMAND_PRIVATE_KEY] = true;
+        metadata[COMMAND_PRIVATE_GUILD_KEY] = guild;
+    });
 }
 
 // Options
-export function AddSubcommand(subcommand: Function) {
-    return function <T extends Function>(constructor: T) {
-        const options: ToAPIApplicationCommandOptions[] = [...(Reflect.getMetadata(COMMAND_OPTIONS_KEY, constructor) || [])];
-        const subcommands: Function[] = [...(Reflect.getMetadata(COMMAND_SUBCOMMANDS_KEY, constructor) || [])];
+export function AddSubcommand(subcommand: Function): StandardClassDecorator {
+    return classDecorator(metadata => {
+        const options: ToAPIApplicationCommandOptions[] = [...(metadata[COMMAND_OPTIONS_KEY] as ToAPIApplicationCommandOptions[] ?? [])];
+        const subcommands: Function[] = [...(metadata[COMMAND_SUBCOMMANDS_KEY] as Function[] ?? [])];
 
-        const name: string = Reflect.getMetadata(COMMAND_NAME_KEY, subcommand);
-        const description: string = Reflect.getMetadata(COMMAND_DESCRIPTION_KEY, subcommand);
-        const options1: ToAPIApplicationCommandOptions[] = [...(Reflect.getMetadata(COMMAND_OPTIONS_KEY, subcommand) ?? [])];
+        const name: string = getMetadata(COMMAND_NAME_KEY, subcommand);
+        const description: string = getMetadata(COMMAND_DESCRIPTION_KEY, subcommand);
+        const options1: ToAPIApplicationCommandOptions[] = [...(getMetadata(COMMAND_OPTIONS_KEY, subcommand) ?? [])];
 
         const data = new SlashCommandSubcommandBuilder()
             .setName(name)
@@ -70,20 +72,20 @@ export function AddSubcommand(subcommand: Function) {
         options.push(data);
         subcommands.push(subcommand);
 
-        Reflect.defineMetadata(COMMAND_OPTIONS_KEY, options, constructor);
-        Reflect.defineMetadata(COMMAND_SUBCOMMANDS_KEY, subcommands, constructor);
-    }
+        metadata[COMMAND_OPTIONS_KEY] = options;
+        metadata[COMMAND_SUBCOMMANDS_KEY] = subcommands;
+    });
 }
 
-export function AddSubcommandGroup(option: BaseOptions, ...subcommands: Function[]) {
-    return function <T extends Function>(constructor: T) {
-        const options: ToAPIApplicationCommandOptions[] = [...(Reflect.getMetadata(COMMAND_OPTIONS_KEY, constructor) || [])];
-        const subcommandGroups: { [groupName: string]: Function[] } = Object.fromEntries(Object.entries(Reflect.getMetadata(COMMAND_SUBCOMMAND_GROUPS_KEY, constructor) ?? {}).map(([name, commands]) => [name, [...commands as Function[]]]));
+export function AddSubcommandGroup(option: CommandOptions, ...subcommands: Function[]): StandardClassDecorator {
+    return classDecorator(metadata => {
+        const options: ToAPIApplicationCommandOptions[] = [...(metadata[COMMAND_OPTIONS_KEY] as ToAPIApplicationCommandOptions[] ?? [])];
+        const subcommandGroups: { [groupName: string]: Function[] } = Object.fromEntries(Object.entries(metadata[COMMAND_SUBCOMMAND_GROUPS_KEY] ?? {}).map(([name, commands]) => [name, [...commands as Function[]]]));
 
         const subcommands1 = subcommands.map(subcommand => {
-            const name: string = Reflect.getMetadata(COMMAND_NAME_KEY, subcommand);
-            const description: string = Reflect.getMetadata(COMMAND_DESCRIPTION_KEY, subcommand);
-            const options1: ToAPIApplicationCommandOptions[] = [...(Reflect.getMetadata(COMMAND_OPTIONS_KEY, subcommand) ?? [])];
+            const name: string = getMetadata(COMMAND_NAME_KEY, subcommand);
+            const description: string = getMetadata(COMMAND_DESCRIPTION_KEY, subcommand);
+            const options1: ToAPIApplicationCommandOptions[] = [...(getMetadata(COMMAND_OPTIONS_KEY, subcommand) ?? [])];
 
             const data = new SlashCommandSubcommandBuilder()
                 .setName(name)
@@ -105,320 +107,143 @@ export function AddSubcommandGroup(option: BaseOptions, ...subcommands: Function
 
         options.push(data);
 
-        Reflect.defineMetadata(COMMAND_OPTIONS_KEY, options, constructor);
-        Reflect.defineMetadata(COMMAND_SUBCOMMAND_GROUPS_KEY, subcommandGroups, constructor);
-    }
+        metadata[COMMAND_OPTIONS_KEY] = options;
+        metadata[COMMAND_SUBCOMMAND_GROUPS_KEY] = subcommandGroups;
+    });
 }
 
-export function StringOption(option: StringOptions): ClassDecorator {
-    return function <T extends Function>(constructor: T) {
-        const options: SlashCommandOptions[] = [...(Reflect.getMetadata(COMMAND_OPTIONS_KEY, constructor) || [])];
-
-        options.push(
-            new SlashCommandStringOption()
-                .setName(option.name)
-                .setDescription(option.description)
-                .setRequired(option.required ?? false)
-                .setAutocomplete(option.autocomplete ?? false)
-                .setMinLength(option.minLength ?? 0)
-                .setMaxLength(option.maxLength ?? 6000)
-        );
-
-        Reflect.defineMetadata(COMMAND_OPTIONS_KEY, options, constructor);
-    }
+/** Declares a command option and injects its value into this property. */
+export function StringOption(option: StringOptions): InjectionDecorator {
+    return optionField(option, "getString", name => new SlashCommandStringOption()
+        .setName(name)
+        .setDescription(option.description)
+        .setRequired(option.required ?? false)
+        .setAutocomplete(option.autocomplete ?? false)
+        .setMinLength(option.minLength ?? 0)
+        .setMaxLength(option.maxLength ?? 6000));
 }
 
-export function StringOptionWithChoices(option: OptionWithChoices<string>): ClassDecorator {
-    return function <T extends Function>(constructor: T) {
-        const options: SlashCommandOptions[] = [...(Reflect.getMetadata(COMMAND_OPTIONS_KEY, constructor) || [])];
-
-        options.push(
-            new SlashCommandStringOption()
-                .setName(option.name)
-                .setDescription(option.description)
-                .setRequired(option.required ?? false)
-                .setChoices(...option.choices)
-        );
-
-        Reflect.defineMetadata(COMMAND_OPTIONS_KEY, options, constructor);
-
-    }
+/** Declares a command option and injects its value into this property. */
+export function StringOptionWithChoices(option: OptionWithChoices<string>): InjectionDecorator {
+    return optionField(option, "getString", name => new SlashCommandStringOption()
+        .setName(name)
+        .setDescription(option.description)
+        .setRequired(option.required ?? false)
+        .setChoices(...option.choices));
 }
 
-export function IntegerOption(option: NumericOptions): ClassDecorator {
-    return function <T extends Function>(constructor: T) {
-        const options: SlashCommandOptions[] = [...(Reflect.getMetadata(COMMAND_OPTIONS_KEY, constructor) || [])];
-
-        options.push(
-            new SlashCommandIntegerOption()
-                .setName(option.name)
-                .setDescription(option.description)
-                .setRequired(option.required ?? false)
-                .setAutocomplete(option.autocomplete ?? false)
-                .setMinValue(option.minValue ?? -2147483648)
-                .setMaxValue(option.maxValue ?? 2147483647)
-        );
-
-        Reflect.defineMetadata(COMMAND_OPTIONS_KEY, options, constructor);
-    }
+/** Declares a command option and injects its value into this property. */
+export function IntegerOption(option: NumericOptions): InjectionDecorator {
+    return optionField(option, "getInteger", name => new SlashCommandIntegerOption()
+        .setName(name)
+        .setDescription(option.description)
+        .setRequired(option.required ?? false)
+        .setAutocomplete(option.autocomplete ?? false)
+        .setMinValue(option.minValue ?? -2147483648)
+        .setMaxValue(option.maxValue ?? 2147483647));
 }
 
-export function IntegerOptionWithChoices(option: OptionWithChoices<number>): ClassDecorator {
-    return function <T extends Function>(constructor: T) {
-        const options: SlashCommandOptions[] = [...(Reflect.getMetadata(COMMAND_OPTIONS_KEY, constructor) || [])];
-
-        options.push(
-            new SlashCommandIntegerOption()
-                .setName(option.name)
-                .setDescription(option.description)
-                .setRequired(option.required ?? false)
-                .setChoices(...option.choices)
-        );
-
-        Reflect.defineMetadata(COMMAND_OPTIONS_KEY, options, constructor);
-    }
+/** Declares a command option and injects its value into this property. */
+export function IntegerOptionWithChoices(option: OptionWithChoices<number>): InjectionDecorator {
+    return optionField(option, "getInteger", name => new SlashCommandIntegerOption()
+        .setName(name)
+        .setDescription(option.description)
+        .setRequired(option.required ?? false)
+        .setChoices(...option.choices));
 }
 
-export function NumberOption(option: NumericOptions): ClassDecorator {
-    return function <T extends Function>(constructor: T) {
-        const options: SlashCommandOptions[] = [...(Reflect.getMetadata(COMMAND_OPTIONS_KEY, constructor) || [])];
-
-        options.push(
-            new SlashCommandNumberOption()
-                .setName(option.name)
-                .setDescription(option.description)
-                .setRequired(option.required ?? false)
-                .setAutocomplete(option.autocomplete ?? false)
-                .setMinValue(option.minValue ?? -2147483648)
-                .setMaxValue(option.maxValue ?? 2147483647)
-        );
-
-        Reflect.defineMetadata(COMMAND_OPTIONS_KEY, options, constructor);
-    }
+/** Declares a command option and injects its value into this property. */
+export function NumberOption(option: NumericOptions): InjectionDecorator {
+    return optionField(option, "getNumber", name => new SlashCommandNumberOption()
+        .setName(name)
+        .setDescription(option.description)
+        .setRequired(option.required ?? false)
+        .setAutocomplete(option.autocomplete ?? false)
+        .setMinValue(option.minValue ?? -2147483648)
+        .setMaxValue(option.maxValue ?? 2147483647));
 }
 
-export function NumberOptionWithChoices(option: OptionWithChoices<number>): ClassDecorator {
-    return function <T extends Function>(constructor: T) {
-        const options: SlashCommandOptions[] = [...(Reflect.getMetadata(COMMAND_OPTIONS_KEY, constructor) || [])];
-
-        options.push(
-            new SlashCommandNumberOption()
-                .setName(option.name)
-                .setDescription(option.description)
-                .setRequired(option.required ?? false)
-                .setChoices(...option.choices)
-        );
-
-        Reflect.defineMetadata(COMMAND_OPTIONS_KEY, options, constructor);
-    }
+/** Declares a command option and injects its value into this property. */
+export function NumberOptionWithChoices(option: OptionWithChoices<number>): InjectionDecorator {
+    return optionField(option, "getNumber", name => new SlashCommandNumberOption()
+        .setName(name)
+        .setDescription(option.description)
+        .setRequired(option.required ?? false)
+        .setChoices(...option.choices));
 }
 
-export function BooleanOption(option: BaseOptions) {
-    return function <T extends Function>(constructor: T) {
-        const options: SlashCommandOptions[] = [...(Reflect.getMetadata(COMMAND_OPTIONS_KEY, constructor) || [])];
-
-        options.push(
-            new SlashCommandBooleanOption()
-                .setName(option.name)
-                .setDescription(option.description)
-                .setRequired(option.required ?? false)
-        );
-
-        Reflect.defineMetadata(COMMAND_OPTIONS_KEY, options, constructor);
-    }
+/** Declares a command option and injects its value into this property. */
+export function BooleanOption(option: BaseOptions): InjectionDecorator {
+    return optionField(option, "getBoolean", name => new SlashCommandBooleanOption()
+        .setName(name)
+        .setDescription(option.description)
+        .setRequired(option.required ?? false));
 }
 
-export function UserOption(option: BaseOptions) {
-    return function <T extends Function>(constructor: T) {
-        const options: SlashCommandOptions[] = [...(Reflect.getMetadata(COMMAND_OPTIONS_KEY, constructor) || [])];
-
-        options.push(
-            new SlashCommandUserOption()
-                .setName(option.name)
-                .setDescription(option.description)
-                .setRequired(option.required ?? false)
-        );
-
-        Reflect.defineMetadata(COMMAND_OPTIONS_KEY, options, constructor);
-    }
+/** Declares a command option and injects its value into this property. */
+export function UserOption(option: BaseOptions): InjectionDecorator {
+    return optionField(option, "getUser", name => new SlashCommandUserOption()
+        .setName(name)
+        .setDescription(option.description)
+        .setRequired(option.required ?? false));
 }
 
-export function ChannelOption(option: ChannelOptions) {
-    return function <T extends Function>(constructor: T) {
-        const options: SlashCommandOptions[] = [...(Reflect.getMetadata(COMMAND_OPTIONS_KEY, constructor) || [])];
-
-        options.push(
-            new SlashCommandChannelOption()
-                .setName(option.name)
-                .setDescription(option.description)
-                .setRequired(option.required ?? false)
-                .addChannelTypes(...option.channelTypes ?? [
-                    ChannelType.GuildText,
-                    ChannelType.GuildVoice,
-                    ChannelType.GuildCategory,
-                    ChannelType.GuildAnnouncement,
-                    ChannelType.AnnouncementThread,
-                    ChannelType.PublicThread,
-                    ChannelType.PrivateThread,
-                    ChannelType.GuildStageVoice,
-                    ChannelType.GuildForum,
-                ])
-        );
-
-        Reflect.defineMetadata(COMMAND_OPTIONS_KEY, options, constructor);
-    }
+/** Declares a command option and injects its value into this property. */
+export function ChannelOption(option: ChannelOptions): InjectionDecorator {
+    return optionField(option, "getChannel", name => new SlashCommandChannelOption()
+        .setName(name)
+        .setDescription(option.description)
+        .setRequired(option.required ?? false)
+        .addChannelTypes(...option.channelTypes ?? [
+            ChannelType.GuildText,
+            ChannelType.GuildVoice,
+            ChannelType.GuildCategory,
+            ChannelType.GuildAnnouncement,
+            ChannelType.AnnouncementThread,
+            ChannelType.PublicThread,
+            ChannelType.PrivateThread,
+            ChannelType.GuildStageVoice,
+            ChannelType.GuildForum,
+        ]));
 }
 
-export function RoleOption(option: BaseOptions) {
-    return function <T extends Function>(constructor: T) {
-        const options: SlashCommandOptions[] = [...(Reflect.getMetadata(COMMAND_OPTIONS_KEY, constructor) || [])];
-
-        options.push(
-            new SlashCommandRoleOption()
-                .setName(option.name)
-                .setDescription(option.description)
-                .setRequired(option.required ?? false)
-        );
-
-        Reflect.defineMetadata(COMMAND_OPTIONS_KEY, options, constructor);
-    }
+/** Declares a command option and injects its value into this property. */
+export function RoleOption(option: BaseOptions): InjectionDecorator {
+    return optionField(option, "getRole", name => new SlashCommandRoleOption()
+        .setName(name)
+        .setDescription(option.description)
+        .setRequired(option.required ?? false));
 }
 
-export function MentionableOption(option: BaseOptions) {
-    return function <T extends Function>(constructor: T) {
-        const options: SlashCommandOptions[] = [...(Reflect.getMetadata(COMMAND_OPTIONS_KEY, constructor) || [])];
-
-        options.push(
-            new SlashCommandMentionableOption()
-                .setName(option.name)
-                .setDescription(option.description)
-                .setRequired(option.required ?? false)
-        );
-
-        Reflect.defineMetadata(COMMAND_OPTIONS_KEY, options, constructor);
-    }
+/** Declares a command option and injects its value into this property. */
+export function MentionableOption(option: BaseOptions): InjectionDecorator {
+    return optionField(option, "getMentionable", name => new SlashCommandMentionableOption()
+        .setName(name)
+        .setDescription(option.description)
+        .setRequired(option.required ?? false));
 }
 
-export function AttachmentOption(option: BaseOptions) {
-    return function <T extends Function>(constructor: T) {
-        const options: SlashCommandOptions[] = [...(Reflect.getMetadata(COMMAND_OPTIONS_KEY, constructor) || [])];
-
-        options.push(
-            new SlashCommandAttachmentOption()
-                .setName(option.name)
-                .setDescription(option.description)
-                .setRequired(option.required ?? false)
-        );
-
-        Reflect.defineMetadata(COMMAND_OPTIONS_KEY, options, constructor);
-    }
+/** Declares a command option and injects its value into this property. */
+export function AttachmentOption(option: BaseOptions): InjectionDecorator {
+    return optionField(option, "getAttachment", name => new SlashCommandAttachmentOption()
+        .setName(name)
+        .setDescription(option.description)
+        .setRequired(option.required ?? false));
 }
 
-// Injection
-
-export function StringOptionInjection(name: string) {
-    return function (target: Object, _propertyKey: string | symbol | undefined, parameterIndex: number) {
-        const constructor = target;
-        const optionsIndexArray: OptionsIndex[] = [...(Reflect.getMetadata(OPTIONS_PARAMETER_INDEX_KEY, constructor) || [])];
-
-        optionsIndexArray.push({ name, getMethod: "getString", index: parameterIndex });
-
-        Reflect.defineMetadata(OPTIONS_PARAMETER_INDEX_KEY, optionsIndexArray, constructor);
-    }
+export function ContextMenu(option: ContextMenuOptions): StandardClassDecorator {
+    return classDecorator(metadata => {
+        metadata[INTERACTION_TYPE_KEY] = InteractionType.CONTEXT_MENU_COMMAND;
+        metadata[COMMAND_NAME_KEY] = option.name;
+        metadata[CONTEXT_MENU_TYPE_KEY] = option.type;
+    });
 }
 
-export function IntegerOptionInjection(name: string) {
-    return function (target: Object, _propertyKey: string | symbol | undefined, parameterIndex: number) {
-        const constructor = target;
-        const optionsIndexArray: OptionsIndex[] = [...(Reflect.getMetadata(OPTIONS_PARAMETER_INDEX_KEY, constructor) || [])];
-
-        optionsIndexArray.push({ name, getMethod: "getInteger", index: parameterIndex });
-
-        Reflect.defineMetadata(OPTIONS_PARAMETER_INDEX_KEY, optionsIndexArray, constructor);
-    }
-}
-
-export function NumberOptionInjection(name: string) {
-    return function (target: Object, _propertyKey: string | symbol | undefined, parameterIndex: number) {
-        const constructor = target;
-        const optionsIndexArray: OptionsIndex[] = [...(Reflect.getMetadata(OPTIONS_PARAMETER_INDEX_KEY, constructor) || [])];
-
-        optionsIndexArray.push({ name, getMethod: "getNumber", index: parameterIndex });
-
-        Reflect.defineMetadata(OPTIONS_PARAMETER_INDEX_KEY, optionsIndexArray, constructor);
-    }
-}
-
-export function BooleanOptionInjection(name: string) {
-    return function (target: Object, _propertyKey: string | symbol | undefined, parameterIndex: number) {
-        const constructor = target;
-        const optionsIndexArray: OptionsIndex[] = [...(Reflect.getMetadata(OPTIONS_PARAMETER_INDEX_KEY, constructor) || [])];
-
-        optionsIndexArray.push({ name, getMethod: "getBoolean", index: parameterIndex });
-
-        Reflect.defineMetadata(OPTIONS_PARAMETER_INDEX_KEY, optionsIndexArray, constructor);
-    }
-}
-
-export function UserOptionInjection(name: string) {
-    return function (target: Object, _propertyKey: string | symbol | undefined, parameterIndex: number) {
-        const constructor = target;
-        const optionsIndexArray: OptionsIndex[] = [...(Reflect.getMetadata(OPTIONS_PARAMETER_INDEX_KEY, constructor) || [])];
-
-        optionsIndexArray.push({ name, getMethod: "getUser", index: parameterIndex });
-
-        Reflect.defineMetadata(OPTIONS_PARAMETER_INDEX_KEY, optionsIndexArray, constructor);
-    }
-}
-
-export function ChannelOptionInjection(name: string) {
-    return function (target: Object, _propertyKey: string | symbol | undefined, parameterIndex: number) {
-        const constructor = target;
-        const optionsIndexArray: OptionsIndex[] = [...(Reflect.getMetadata(OPTIONS_PARAMETER_INDEX_KEY, constructor) || [])];
-
-        optionsIndexArray.push({ name, getMethod: "getChannel", index: parameterIndex });
-
-        Reflect.defineMetadata(OPTIONS_PARAMETER_INDEX_KEY, optionsIndexArray, constructor);
-    }
-}
-
-export function RoleOptionInjection(name: string) {
-    return function (target: Object, _propertyKey: string | symbol | undefined, parameterIndex: number) {
-        const constructor = target;
-        const optionsIndexArray: OptionsIndex[] = [...(Reflect.getMetadata(OPTIONS_PARAMETER_INDEX_KEY, constructor) || [])];
-
-        optionsIndexArray.push({ name, getMethod: "getRole", index: parameterIndex });
-
-        Reflect.defineMetadata(OPTIONS_PARAMETER_INDEX_KEY, optionsIndexArray, constructor);
-    }
-}
-
-export function MentionableOptionInjection(name: string) {
-    return function (target: Object, _propertyKey: string | symbol | undefined, parameterIndex: number) {
-        const constructor = target;
-        const optionsIndexArray: OptionsIndex[] = [...(Reflect.getMetadata(OPTIONS_PARAMETER_INDEX_KEY, constructor) || [])];
-
-        optionsIndexArray.push({ name, getMethod: "getMentionable", index: parameterIndex });
-
-        Reflect.defineMetadata(OPTIONS_PARAMETER_INDEX_KEY, optionsIndexArray, constructor);
-    }
-}
-
-export function AttachmentOptionInjection(name: string) {
-    return function (target: Object, _propertyKey: string | symbol | undefined, parameterIndex: number) {
-        const constructor = target;
-        const optionsIndexArray: OptionsIndex[] = [...(Reflect.getMetadata(OPTIONS_PARAMETER_INDEX_KEY, constructor) || [])];
-
-        optionsIndexArray.push({ name, getMethod: "getAttachment", index: parameterIndex });
-
-        Reflect.defineMetadata(OPTIONS_PARAMETER_INDEX_KEY, optionsIndexArray, constructor);
-    }
-}
-
-export function ContextMenu(option: ContextMenuOptions): ClassDecorator {
-    return function <TFunction extends Function>(constructor: TFunction) {
-        Reflect.defineMetadata(INTERACTION_TYPE_KEY, InteractionType.CONTEXT_MENU_COMMAND, constructor);
-        Reflect.defineMetadata(COMMAND_NAME_KEY, option.name, constructor);
-        Reflect.defineMetadata(CONTEXT_MENU_TYPE_KEY, option.type, constructor);
-    }
+function optionField(option: BaseOptions, getMethod: OptionGetter, build: (name: string) => SlashCommandOptions): InjectionDecorator {
+    return (_value, context) => {
+        if (context.kind !== "field" || context.static) throw new TypeError("Option decorators require an instance field.");
+        const name = option.name ?? (!context.private && typeof context.name === "string" ? context.name : undefined);
+        if (name === undefined) throw new TypeError("Symbol and private option fields require an explicit name.");
+        registerInjection(context, { kind: "option", name, getMethod, option: build(name) });
+    };
 }

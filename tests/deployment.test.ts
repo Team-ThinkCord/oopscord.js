@@ -1,11 +1,11 @@
 import { Client, REST } from "discord.js";
 import { describe, expect, it, vi } from "vitest";
 import { AddSubcommand, Command, Private, Run, StringOption, Subcommand } from "../src";
-import { createApp } from "./helpers";
+import { decorateMethod, createApp } from "./helpers";
 
 function command(name: string, guild?: string) {
     class Example { run() {} }
-    Run(Example.prototype, "run", Object.getOwnPropertyDescriptor(Example.prototype, "run")!);
+    decorateMethod(Example, "run", Run);
     Command({ name, description: name })(Example);
     if (guild) Private(guild)(Example);
     return Example;
@@ -55,10 +55,12 @@ describe("command deployment", () => {
     });
 
     it("sorts required options inside subcommands", () => {
-        const Child = command("child");
+        class Child {
+            @StringOption({ description: "Optional" }) optional!: string | null;
+            @StringOption({ description: "Required", required: true }) required!: string;
+            @Run run() {}
+        }
         Subcommand({ name: "child", description: "Child" })(Child);
-        StringOption({ name: "optional", description: "Optional" })(Child);
-        StringOption({ name: "required", description: "Required", required: true })(Child);
         class Parent {}
         Command({ name: "parent", description: "Parent" })(Parent);
         AddSubcommand(Child)(Parent);

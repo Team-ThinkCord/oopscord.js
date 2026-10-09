@@ -1,6 +1,7 @@
 import type { Interaction } from "discord.js";
 import type { Logger } from "../DiscordApp";
 import { INTERACTION_COOLDOWN_KEY, INTERACTION_GUARDS_KEY } from "./Constants";
+import { classDecorator, StandardClassDecorator } from "./Metadata";
 
 export interface GuardContext {
     interaction: Interaction;
@@ -16,16 +17,16 @@ export interface CooldownOptions {
 }
 
 /** Runs predicates before constructing a handler; false prevents execution. */
-export function Guard(...guards: InteractionGuard[]): ClassDecorator {
+export function Guard(...guards: InteractionGuard[]): StandardClassDecorator {
     if (guards.some(guard => typeof guard !== "function")) throw new TypeError("Guards must be functions.");
-    return constructor => Reflect.defineMetadata(INTERACTION_GUARDS_KEY, [
-        ...(Reflect.getMetadata(INTERACTION_GUARDS_KEY, constructor) ?? []), ...guards
-    ], constructor);
+    return classDecorator(metadata => {
+        metadata[INTERACTION_GUARDS_KEY] = [...(metadata[INTERACTION_GUARDS_KEY] as InteractionGuard[] ?? []), ...guards];
+    });
 }
 
 /** Limits successful dispatch attempts; storage is local to each application instance. */
-export function Cooldown(duration: number, scope: CooldownOptions["scope"] = "user"): ClassDecorator {
+export function Cooldown(duration: number, scope: CooldownOptions["scope"] = "user"): StandardClassDecorator {
     if (!Number.isFinite(duration) || duration <= 0) throw new RangeError("Cooldown duration must be positive.");
     if (!["user", "guild", "global"].includes(scope)) throw new TypeError("Invalid cooldown scope.");
-    return constructor => Reflect.defineMetadata(INTERACTION_COOLDOWN_KEY, { duration, scope }, constructor);
+    return classDecorator(metadata => { metadata[INTERACTION_COOLDOWN_KEY] = { duration, scope }; });
 }

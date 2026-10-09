@@ -5,3 +5,5 @@ export * from "./InteractionHandlerDecorator";
 export * from "./MessageComponentDecorator";
 export * from "./EventDecorator";
 export * from "./ExecutionDecorator";
+export * from "./PluginDecorator";
+export * from "./UseDecorator";

@@ -1,7 +1,9 @@
+import { classDecorator, getMetadata, StandardClassDecorator } from "./Metadata";
 import { ClientEvents, ClientOptions } from "discord.js";
-import { DICSORD_MODULE_OPTIONS_KEY, INTERNAL_EVENTS_KEY, MODULE_TYPE_KEY } from "./Constants";
+import { DICSORD_MODULE_OPTIONS_KEY, MODULE_TYPE_KEY } from "./Constants";
 import { Util } from "../../utils/Util";
 import { Listener } from "../components/Listener";
+import type { SupportSource } from "./UseDecorator";
 
 export interface ModuleOptions extends ClientOptions {
     token: string;
@@ -9,6 +11,8 @@ export interface ModuleOptions extends ClientOptions {
     commands?: (new (...args: any[]) => any)[];
     components?: (new (...args: any[]) => any)[];
     listeners?: typeof Listener[];
+    /** Classes or instances that `@Use` injects. Classes are created once with `(client, logger)`. */
+    supports?: SupportSource[];
     test?: {
         enable: boolean,
         guild: null | string
@@ -26,6 +30,7 @@ export const defaultModuleOptions: ModuleOptions = {
     commands: [],
     components: [],
     listeners: [],
+    supports: [],
     test: {
         enable: false,
         guild: null,
@@ -36,14 +41,8 @@ export const defaultModuleOptions: ModuleOptions = {
 
 export interface DiscordModuleEvents {
     eventName: keyof ClientEvents;
-    methodName: string;
+    methodName: string | symbol;
 }
-
-// export interface ExternalModuleEvents {
-//     eventName: string;
-//     methodName: string;
-//     eventEmitter: EventEmitter;
-// }
 
 /**
  * Decorator that marks a class as a Discord module.
@@ -53,24 +52,14 @@ export interface DiscordModuleEvents {
  * 
  * @throws {TypeError} If any of the imported modules are not valid Discord modules
  */
-export function DiscordModule(option1: ModuleOptions) {
-    return function<TFunction extends Function>(constructor: TFunction) {
+export function DiscordModule(option1: ModuleOptions): StandardClassDecorator {
+    return classDecorator(metadata => {
         const options = Util.mergeDefault(defaultModuleOptions, option1);
 
         options.imports.forEach(module => {
-            if (typeof Reflect.getMetadata(MODULE_TYPE_KEY, module) != "number") throw new TypeError(`${module.name} is not a module.`);
+            if (typeof getMetadata(MODULE_TYPE_KEY, module) != "number") throw new TypeError(`${module.name} is not a module.`);
         });
 
-        Reflect.defineMetadata(DICSORD_MODULE_OPTIONS_KEY, options, constructor);
-    }
+        metadata[DICSORD_MODULE_OPTIONS_KEY] = options;
+    });
 }
-
-// export function ExternalEventHandler(eventName: string, eventEmitter: EventEmitter): MethodDecorator {
-//     return function<T>(target: Object, propertyKey: string | symbol, propertyDescriptor: TypedPropertyDescriptor<T>) {
-//         const events: ExternalModuleEvents[] = Reflect.getMetadata(DISCORD_MODULE_EXTERNAL_EVENTS_KEY, target) ?? [];
-
-//         events.push({ eventName, methodName: propertyKey as string, eventEmitter });
-
-//         Reflect.defineMetadata(DISCORD_MODULE_EXTERNAL_EVENTS_KEY, events, target.constructor);
-//     }
-// }

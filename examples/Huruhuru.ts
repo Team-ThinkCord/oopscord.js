@@ -7,7 +7,8 @@ class DocumentationButton extends BaseButton {}
 
 @Command({ name: "resources", description: "Show a Components V2 resource card" })
 export class Resources {
-    constructor(@Context readonly ctx: CommandContext<ChatInputCommandInteraction>) {}
+    @Context
+    ctx!: CommandContext<ChatInputCommandInteraction>;
 
     @Run
     async run() {
@@ -23,7 +24,8 @@ export class Resources {
 
 @Command({ name: "topics", description: "Browse framework topics" })
 export class Topics {
-    constructor(@Context readonly ctx: CommandContext<ChatInputCommandInteraction>) {}
+    @Context
+    ctx!: CommandContext<ChatInputCommandInteraction>;
 
     @Run
     async run() {

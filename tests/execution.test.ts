@@ -1,11 +1,11 @@
 import { ButtonStyle } from "discord.js";
 import { describe, expect, it, vi } from "vitest";
 import { Button, Cooldown, Guard, Run } from "../src";
-import { createApp, interaction } from "./helpers";
+import { decorateMethod, createApp, interaction } from "./helpers";
 
 function button(Handler: any) {
     Button({ customId: "example", label: "Example", style: ButtonStyle.Primary })(Handler);
-    Run(Handler.prototype, "run", Object.getOwnPropertyDescriptor(Handler.prototype, "run")!);
+    decorateMethod(Handler, "run", Run);
 }
 
 async function dispatch(client: any, user: string = "user") {

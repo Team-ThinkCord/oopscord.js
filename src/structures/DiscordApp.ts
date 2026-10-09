@@ -1,16 +1,20 @@
+import { getMetadata } from "./decorators/Metadata";
 import { AutocompleteInteraction, ChatInputCommandInteraction, Client, ClientEvents, Collection, ContextMenuCommandBuilder, ContextMenuCommandInteraction, ContextMenuCommandType, Interaction, MessageFlags, REST, SlashCommandBuilder } from "discord.js";
 import { APIApplicationCommandOption, ApplicationIntegrationType, RESTPostAPIApplicationCommandsJSONBody, Routes } from "discord-api-types/v10";
 import { DiscordModuleEvents, ModuleOptions } from "./decorators/DiscordModuleDecorator";
-import { AUTOCOMPLETE_METHODS_KEY, CUSTOM_ID_PATTERN_KEY, CUSTOM_ID_PARAMETER_INDEX_KEY, INTERACTION_GUARDS_KEY, INTERACTION_COOLDOWN_KEY, COMMAND_DESCRIPTION_KEY, COMMAND_NAME_KEY, COMMAND_PRIVATE_KEY, DICSORD_MODULE_OPTIONS_KEY, INTERNAL_EVENTS_KEY, INTERACTION_TYPE_KEY, COMMAND_OPTIONS_KEY, COMMAND_PRIVATE_GUILD_KEY, INTERACTION_RUN_METHOD_KEY, OPTIONS_PARAMETER_INDEX_KEY, INTERACTION_PARAMETER_INDEX_KEY, COMMAND_SUBCOMMAND_GROUPS_KEY, COMMAND_SUBCOMMANDS_KEY, MODULE_TYPE_KEY, ModuleType, COMMAND_MODULE_COMMANDS_KEY, MESSAGE_COMPONENT_MODULE_COMPONENTS_KEY, BUTTON_OPTIONS_KEY, SELECT_MENU_OPTIONS_KEY, MODAL_OPTIONS_KEY, MODAL_TEXT_INPUT_VALUE_INDEX_KEY, CONTEXT_MENU_TYPE_KEY, INTERACTION_INTEGRATION_TYPES_KEY, MODAL_SELECT_MENU_VALUE_INDEX_KEY, MODAL_FILE_UPLOAD_VALUE_INDEX_KEY, MODAL_COMPONENTS_KEY, EVENT_MODULE_LISTENERS_KEY } from "./decorators/Constants";
+import { AUTOCOMPLETE_METHODS_KEY, CUSTOM_ID_PATTERN_KEY, INJECTION_PROPERTIES_KEY, INTERACTION_GUARDS_KEY, INTERACTION_COOLDOWN_KEY, COMMAND_DESCRIPTION_KEY, COMMAND_NAME_KEY, COMMAND_PRIVATE_KEY, DICSORD_MODULE_OPTIONS_KEY, INTERNAL_EVENTS_KEY, INTERACTION_TYPE_KEY, COMMAND_OPTIONS_KEY, COMMAND_PRIVATE_GUILD_KEY, INTERACTION_RUN_METHOD_KEY, COMMAND_SUBCOMMAND_GROUPS_KEY, COMMAND_SUBCOMMANDS_KEY, MODULE_TYPE_KEY, ModuleType, COMMAND_MODULE_COMMANDS_KEY, MESSAGE_COMPONENT_MODULE_COMPONENTS_KEY, BUTTON_OPTIONS_KEY, SELECT_MENU_OPTIONS_KEY, MODAL_OPTIONS_KEY, CONTEXT_MENU_TYPE_KEY, INTERACTION_INTEGRATION_TYPES_KEY, MODAL_COMPONENTS_KEY, EVENT_MODULE_LISTENERS_KEY, PLUGIN_MODULE_OPTIONS_KEY } from "./decorators/Constants";
+import { PluginModuleOptions } from "./decorators/PluginDecorator";
+import { resolveUsed, SupportSource, UseTarget } from "./decorators/UseDecorator";
+import { Plugin } from "./Plugin";
 import { InteractionType, SlashCommandOptions } from "./Constants";
-import { OptionsIndex } from "./decorators/CommandDecorator";
-import { ModalComponentData, ModalFieldIndex, ModalLabelComponentData, Plugin, PluginContext, PluginInteractionContext } from ".";
+import { ModalComponentData, ModalLabelComponentData, PluginClass, PluginContext, PluginInteractionContext } from ".";
+import { describeError, PluginEntry, PluginManager, PluginRegistration, PluginRuntime } from "./PluginManager";
 import { CooldownOptions, InteractionGuard } from "./decorators/ExecutionDecorator";
 import { Util } from "../utils/Util";
 import { compileCustomId, CustomIdRoute, customIdRoutesOverlap } from "../utils/customId";
 import { createUncachedFactory } from "../utils/cache";
 import { CommandContext } from "huruhuru";
-import { COMMAND_CONTEXT_PARAMETER_INDEX_KEY } from "./decorators/Constants";
+import { PropertyInjection } from "./decorators/InjectionMetadata";
 
 /** The logger interface used for logging application events and errors. You can implement this interface to create a custom logger or use the default console logger. */
 export interface Logger {
@@ -22,12 +26,14 @@ export interface Logger {
 /**
  * Options for configuring the Discord application, including logger and plugins.
  * @param logger An optional logger object for logging application events and errors. Defaults to the console if not provided.
- * @param plugins An optional array of plugins to extend the functionality of the Discord application. Plugins can be used to add additional features or integrations.
+ * @param plugins An optional array of plugins, as instances or classes. A class is constructed with `(client, logger)`. Plugins observe the whole application unless they are decorated with `@PluginModule`, which lets them own commands, components, and listeners.
+ * @param pluginTimeout Milliseconds any plugin hook may take before it fails with a `PluginError`. A plugin's own `timeout` overrides it. Defaults to 0, which disables the limit.
  * @public
  */
 export interface DiscordAppOptions {
     logger?: Logger;
-    plugins?: Plugin[]
+    plugins?: (Plugin | (new (...args: any[]) => Plugin))[];
+    pluginTimeout?: number;
 }
 
 /** Command JSON grouped by deployment scope, suitable for inspecting before deployment. */
@@ -38,7 +44,8 @@ export interface CommandManifest {
 
 const defaultDiscordAppOptions: DiscordAppOptions = {
     logger: console,
-    plugins: []
+    plugins: [],
+    pluginTimeout: 0
 }
 
 /**
@@ -81,6 +88,9 @@ export class BaseDiscordModule {
 
 type Handler = new (...args: any[]) => any;
 
+/** A plugin as supplied by the user, before classes are constructed with the client. */
+type PluginSlot = Omit<PluginRegistration, "plugin" | "supports" | "uses"> & { source: Plugin | Handler, constructor: Function };
+
 /**
  * Main application class for managing Discord bot functionality.
  * 
@@ -104,7 +114,7 @@ type Handler = new (...args: any[]) => any;
  * - Must be instantiated using the static `create()` method
  * - Supports global and guild-specific (private) command deployment
  * - Routes interactions (commands, buttons, select menus, modals) to appropriate handlers
- * - Uses reflection metadata for decorator-based configuration
+ * - Uses standard decorator metadata for configuration and property injection
  * 
  * @public
  */
@@ -117,7 +127,10 @@ export class DiscordApp {
     #moduleOptions!: ModuleOptions;
     #commands!: (new (...args: any[]) => any)[];
     #initialization?: Promise<void>;
-    #initializedPlugins: Plugin[] = [];
+    #plugins!: PluginRuntime;
+    #validatedHandlers: Handler[] = [];
+    /** Every support: registered with `supports`, provided by a plugin, or created on first use. */
+    #supports: object[] = [];
     #stopPromise?: Promise<void>;
     #stopped = false;
     #inFlight = new Set<Promise<unknown>>();
@@ -144,18 +157,18 @@ export class DiscordApp {
     }
 
     #pluginContext(): PluginContext {
-        return { app: this, client: this.#client, logger: this.#module.logger };
+        return { app: this, client: this.#client, logger: this.#module.logger, plugins: this.#plugins };
     }
 
-    /** Initializes plugins once, including concurrent calls; no Discord connection is required. */
+    /** Looks up plugins and enables or disables them at runtime. */
+    get plugins(): PluginManager {
+        return this.#plugins;
+    }
+
+    /** Enables plugins once, including concurrent calls; no Discord connection is required. */
     async initialize(): Promise<void> {
         if (this.#stopped) throw new Error("Application has stopped.");
-        this.#initialization ??= (async () => {
-            for (const plugin of this.#appOptions.plugins ?? []) {
-                this.#initializedPlugins.push(plugin);
-                await plugin.onInit?.(this.#pluginContext());
-            }
-        })();
+        this.#initialization ??= this.#plugins.enableAll();
         await this.#initialization;
         if (this.#stopped) throw new Error("Application has stopped.");
     }
@@ -168,7 +181,7 @@ export class DiscordApp {
         });
     }
 
-    /** Stops accepting events, drains handlers, stops plugins in reverse order, and destroys the client. */
+    /** Stops accepting events, drains handlers, disables plugins in reverse order, and destroys the client. */
     stop(): Promise<void> {
         this.#stopPromise ??= this.#stop();
         return this.#stopPromise;
@@ -181,31 +194,27 @@ export class DiscordApp {
         this.#eventBindings = [];
         if (this.#initialization) await this.#initialization.catch(error => this.#logError(error));
         await Promise.allSettled([...this.#inFlight]);
-        const errors: unknown[] = [];
-        for (const plugin of [...this.#initializedPlugins].reverse()) {
-            try { await plugin.onStop?.(this.#pluginContext()); }
-            catch (error) { this.#logError(error); errors.push(error); }
-        }
+        const errors = await this.#plugins.disableAll();
         try { await this.#client.destroy(); }
         catch (error) { this.#logError(error); errors.push(error); }
         this.#rest.clearHashSweeper();
         this.#rest.clearHandlerSweeper();
         this.#cooldowns.clear();
-        this.#initializedPlugins = [];
         if (errors.length) throw new AggregateError(errors, "Application shutdown failed.");
     }
 
-    /** Builds command JSON without logging in or making REST requests. */
+    /** Builds command JSON without logging in or making REST requests. Commands of disabled plugins are left out. */
     getCommandManifest(): CommandManifest {
         const manifest: CommandManifest = { global: [], guilds: {} };
         for (const command of this.#commands) {
-            const type = Reflect.getMetadata(INTERACTION_TYPE_KEY, command);
-            const integrationTypes = Reflect.getMetadata(INTERACTION_INTEGRATION_TYPES_KEY, command);
-            const name = Reflect.getMetadata(COMMAND_NAME_KEY, command);
+            if (this.#plugins.withdrawn(command)) continue;
+            const type = getMetadata(INTERACTION_TYPE_KEY, command);
+            const integrationTypes = getMetadata(INTERACTION_INTEGRATION_TYPES_KEY, command);
+            const name = getMetadata(COMMAND_NAME_KEY, command);
             const data = type === InteractionType.CHAT_INPUT_COMMAND
-                ? this.#mapSlashCommand(name, Reflect.getMetadata(COMMAND_DESCRIPTION_KEY, command), Reflect.getMetadata(COMMAND_OPTIONS_KEY, command), integrationTypes)
-                : this.#mapContextMenuCommand(name, Reflect.getMetadata(CONTEXT_MENU_TYPE_KEY, command), integrationTypes);
-            const privateGuild = Reflect.getMetadata(COMMAND_PRIVATE_KEY, command) ? Reflect.getMetadata(COMMAND_PRIVATE_GUILD_KEY, command) : undefined;
+                ? this.#mapSlashCommand(name, getMetadata(COMMAND_DESCRIPTION_KEY, command), getMetadata(COMMAND_OPTIONS_KEY, command), integrationTypes)
+                : this.#mapContextMenuCommand(name, getMetadata(CONTEXT_MENU_TYPE_KEY, command), integrationTypes);
+            const privateGuild = getMetadata(COMMAND_PRIVATE_KEY, command) ? getMetadata(COMMAND_PRIVATE_GUILD_KEY, command) : undefined;
             const guild = privateGuild ?? (this.#moduleOptions.test?.enable ? this.#moduleOptions.test.guild : undefined);
             if (guild) (manifest.guilds[guild] ??= []).push(data);
             else manifest.global.push(data);
@@ -266,64 +275,107 @@ export class DiscordApp {
         const group = itr.options.getSubcommandGroup(false);
         const subcommand = itr.options.getSubcommand(false);
         if (group) {
-            const groups = Reflect.getMetadata(COMMAND_SUBCOMMAND_GROUPS_KEY, command) ?? {};
-            return (groups[group] as Handler[] | undefined)?.find(c => Reflect.getMetadata(COMMAND_NAME_KEY, c) === subcommand);
+            const groups = getMetadata(COMMAND_SUBCOMMAND_GROUPS_KEY, command) ?? {};
+            return (groups[group] as Handler[] | undefined)?.find(c => getMetadata(COMMAND_NAME_KEY, c) === subcommand);
         }
         if (subcommand) {
-            const children = (Reflect.getMetadata(COMMAND_SUBCOMMANDS_KEY, command) ?? []) as Handler[];
-            return children.find(c => Reflect.getMetadata(COMMAND_NAME_KEY, c) === subcommand);
+            const children = (getMetadata(COMMAND_SUBCOMMANDS_KEY, command) ?? []) as Handler[];
+            return children.find(c => getMetadata(COMMAND_NAME_KEY, c) === subcommand);
         }
         return command;
     }
 
-    #arguments(handler: Handler, itr: Interaction, fallback: boolean = false, parameters: Record<string, string> = {}): any[] {
-        const args: any[] = fallback ? [itr] : [];
-        const interactionIndex = Reflect.getMetadata(INTERACTION_PARAMETER_INDEX_KEY, handler);
-        if (typeof interactionIndex === "number") args[interactionIndex] = itr;
-        const contextIndex = Reflect.getMetadata(COMMAND_CONTEXT_PARAMETER_INDEX_KEY, handler);
-        if (typeof contextIndex === "number") args[contextIndex] = itr.isChatInputCommand() ? new CommandContext(itr) : undefined;
-        if (itr.isChatInputCommand() || itr.isAutocomplete()) {
-            const options = (Reflect.getMetadata(OPTIONS_PARAMETER_INDEX_KEY, handler) ?? []) as OptionsIndex[];
-            for (const option of options) {
-                const getter = (itr.options as any)[option.getMethod] as ((name: string) => any) | undefined;
-                args[option.index] = typeof getter === "function" ? getter.call(itr.options, option.name) : itr.options.get(option.name)?.value ?? null;
-            }
-        } else if (itr.isModalSubmit()) {
-            const fields = this.#modalFields(handler);
-            const components = (Reflect.getMetadata(MODAL_COMPONENTS_KEY, handler) ?? []) as ModalComponentData[];
-            for (const field of fields) {
-                switch (field.type) {
-                    case "text_input": args[field.index] = itr.fields.getTextInputValue(field.customId); break;
-                    case "file_upload": args[field.index] = itr.fields.getUploadedFiles(field.customId); break;
-                    case "radio_group": args[field.index] = itr.fields.getRadioGroup(field.customId); break;
-                    case "checkbox": args[field.index] = itr.fields.getCheckbox(field.customId); break;
-                    case "checkbox_group": args[field.index] = itr.fields.getCheckboxGroup(field.customId); break;
-                    case "select_menu": {
-                        const label = components.find(c => c.outerType === "label" && c.component.data.component?.data.custom_id === field.customId) as ModalLabelComponentData;
-                        const methods: Record<string, (customId: string) => any> = {
-                            string_select: itr.fields.getStringSelectValues,
-                            user_select: itr.fields.getSelectedUsers,
-                            role_select: itr.fields.getSelectedRoles,
-                            mentionable_select: itr.fields.getSelectedMentionables,
-                            channel_select: itr.fields.getSelectedChannels
-                        };
-                        const result = methods[label.innerType].call(itr.fields, field.customId);
-                        args[field.index] = result instanceof Collection ? result.toJSON() : result;
-                        break;
-                    }
-                }
-            }
-        }
-        for (const parameter of Reflect.getMetadata(CUSTOM_ID_PARAMETER_INDEX_KEY, handler) ?? []) args[parameter.index] = parameters[parameter.name];
-        return args;
+    #injections(constructor: Function): PropertyInjection[] {
+        return (getMetadata(INJECTION_PROPERTIES_KEY, constructor) ?? []) as PropertyInjection[];
     }
 
-    #modalFields(handler: Handler): ModalFieldIndex[] {
-        return [
-            ...(Reflect.getMetadata(MODAL_TEXT_INPUT_VALUE_INDEX_KEY, handler) ?? []),
-            ...(Reflect.getMetadata(MODAL_SELECT_MENU_VALUE_INDEX_KEY, handler) ?? []),
-            ...(Reflect.getMetadata(MODAL_FILE_UPLOAD_VALUE_INDEX_KEY, handler) ?? [])
-        ];
+    /** The classes a class declares with `@Use`. */
+    #usedClasses(constructor: Function): UseTarget[] {
+        return this.#injections(constructor).flatMap(property => property.kind === "use" ? [resolveUsed(property.use)] : []);
+    }
+
+    /** What `@Use` injects for a class: the registered plugin, then a registered support, otherwise a shared instance created on first use. */
+    #provide(target: UseTarget): unknown {
+        const plugin = this.#plugins.get(target as PluginClass);
+        if (plugin) return plugin;
+        let support = this.#supports.find(candidate => candidate instanceof target);
+        if (!support) {
+            support = new (target as Handler)(this.#client, this.#appOptions.logger!) as object;
+            // Stored before its own fields are injected, so classes that use each other get the same instances.
+            this.#supports.push(support);
+            this.#validateUses(target, false);
+            this.#injectUses(support, target);
+        }
+        return support;
+    }
+
+    /** Sets the `@Use` fields of an instance the application constructs itself: modules, listeners, plugins, and shared instances. */
+    #injectUses(instance: any, constructor: Function): void {
+        for (const property of this.#injections(constructor)) {
+            if (property.kind === "use") property.set(instance, this.#provide(resolveUsed(property.use)));
+        }
+    }
+
+    /**
+     * Fails startup when a class uses a `Plugin` that is not registered, or injects anything but `@Use` where nothing
+     * else is available. Other classes used are created now, so their constructors fail at startup too.
+     */
+    #validateUses(constructor: Function, handler: boolean): void {
+        for (const property of this.#injections(constructor)) {
+            if (property.kind !== "use") {
+                if (!handler) throw new TypeError(constructor.name + ": only @Use can be injected into this class.");
+                continue;
+            }
+            const target = resolveUsed(property.use);
+            if (this.#plugins.get(target as PluginClass)) continue;
+            if (target.prototype instanceof Plugin) throw new TypeError(`${constructor.name}: @Use(${target.name}) requires that plugin to be registered.`);
+            this.#provide(target);
+        }
+    }
+
+    #injectProperties(handler: Handler, instance: any, itr: Interaction, parameters: Record<string, string>): void {
+        const properties = this.#injections(handler);
+        let commandContext: CommandContext | undefined;
+        for (const property of properties) {
+            let value: unknown;
+            switch (property.kind) {
+                case "interaction": value = itr; break;
+                case "use": value = this.#provide(resolveUsed(property.use)); break;
+                case "context":
+                    if (itr.isChatInputCommand()) value = commandContext ??= new CommandContext(itr);
+                    break;
+                case "custom_id": value = parameters[property.name]; break;
+                case "option":
+                    if (itr.isChatInputCommand() || itr.isAutocomplete()) {
+                        const getter = (itr.options as any)[property.getMethod] as ((name: string) => any) | undefined;
+                        value = typeof getter === "function" ? getter.call(itr.options, property.name) : itr.options.get(property.name)?.value ?? null;
+                    }
+                    break;
+                case "modal_field":
+                    if (!itr.isModalSubmit()) break;
+                    switch (property.type) {
+                        case "text_input": value = itr.fields.getTextInputValue(property.customId); break;
+                        case "file_upload": value = itr.fields.getUploadedFiles(property.customId); break;
+                        case "radio_group": value = itr.fields.getRadioGroup(property.customId); break;
+                        case "checkbox": value = itr.fields.getCheckbox(property.customId); break;
+                        case "checkbox_group": value = itr.fields.getCheckboxGroup(property.customId); break;
+                        case "select_menu": {
+                            const components = (getMetadata(MODAL_COMPONENTS_KEY, handler) ?? []) as ModalComponentData[];
+                            const label = components.find(c => c.outerType === "label" && c.component.data.component?.data.custom_id === property.customId) as ModalLabelComponentData;
+                            const methods: Record<string, (customId: string) => any> = {
+                                string_select: itr.fields.getStringSelectValues, user_select: itr.fields.getSelectedUsers,
+                                role_select: itr.fields.getSelectedRoles, mentionable_select: itr.fields.getSelectedMentionables,
+                                channel_select: itr.fields.getSelectedChannels
+                            };
+                            const result = methods[label.innerType].call(itr.fields, property.customId);
+                            value = result instanceof Collection ? result.toJSON() : result;
+                            break;
+                        }
+                    }
+                    break;
+            }
+            property.set(instance, value);
+        }
     }
 
     async #deny(itr: Interaction, content: string): Promise<void> {
@@ -338,7 +390,7 @@ export class DiscordApp {
     async #checkGuards(handler: Handler, itr: Interaction, parameters: Record<string, string>, parents: Handler[] = []): Promise<boolean> {
         const handlers = [...new Set([...parents, handler])];
         for (const current of handlers) {
-            const guards = (Reflect.getMetadata(INTERACTION_GUARDS_KEY, current) ?? []) as InteractionGuard[];
+            const guards = (getMetadata(INTERACTION_GUARDS_KEY, current) ?? []) as InteractionGuard[];
             for (const guard of guards) {
                 if (!await guard({ interaction: itr, handler, parameters, logger: this.#module.logger })) {
                     await this.#deny(itr, "You cannot use this interaction.");
@@ -354,7 +406,7 @@ export class DiscordApp {
         const now = Date.now();
         const reservations: { handler: Handler, key: string, expiry: number }[] = [];
         for (const current of handlers) {
-            const cooldown = Reflect.getMetadata(INTERACTION_COOLDOWN_KEY, current) as CooldownOptions | undefined;
+            const cooldown = getMetadata(INTERACTION_COOLDOWN_KEY, current) as CooldownOptions | undefined;
             if (!cooldown) continue;
             const entries = this.#cooldowns.get(current) ?? new Map<string, number>();
             for (const [key, expiry] of entries) if (expiry <= now) entries.delete(key);
@@ -373,24 +425,31 @@ export class DiscordApp {
         return true;
     }
 
-    async #execute(handler: Handler, itr: Interaction, fallback: boolean = false, parameters: Record<string, string> = {}, parents: Handler[] = [], methodOverride?: string | symbol, useCooldown: boolean = true): Promise<any> {
+    async #execute(handler: Handler, itr: Interaction, parameters: Record<string, string> = {}, parents: Handler[] = [], methodOverride?: string | symbol, useCooldown: boolean = true): Promise<any> {
+        const chain = [...parents, handler];
+        if (this.#plugins.blocked(chain, this.#usedClasses(handler))) {
+            await this.#deny(itr, "This feature is currently disabled.");
+            return;
+        }
         if (!await this.#checkGuards(handler, itr, parameters, parents)) return;
         const context: PluginInteractionContext = { ...this.#pluginContext(), interaction: itr, handler, parameters };
-        for (const plugin of this.#initializedPlugins) {
-            if (await plugin.onBeforeInteraction?.(context) === false) {
-                await this.#deny(itr, "You cannot use this interaction.");
-                return;
-            }
+        const entries = this.#plugins.observers(chain);
+        if (!await this.#plugins.prefix(entries, context)) {
+            await this.#deny(itr, "You cannot use this interaction.");
+            return;
         }
         if (useCooldown && !await this.#checkCooldowns(handler, itr, parents)) return;
-        const method = methodOverride ?? Reflect.getMetadata(INTERACTION_RUN_METHOD_KEY, handler) as string | symbol;
-        const instance = new handler(...this.#arguments(handler, itr, fallback, parameters));
+        const method = methodOverride ?? getMetadata(INTERACTION_RUN_METHOD_KEY, handler) as string | symbol;
+        const instance = new handler();
+        this.#injectProperties(handler, instance, itr, parameters);
         context.result = await instance[method]();
-        for (const plugin of this.#initializedPlugins) await plugin.onAfterInteraction?.(context);
+        await this.#plugins.postfix(entries, context);
         return context.result;
     }
 
     async #autoHandler(itr: Interaction): Promise<void> {
+        // Handlers resolved so far, so a failure reaches the plugins that own them.
+        let scope: Handler[] = [];
         try {
             await this.initialize();
             if (this.#stopped) return;
@@ -398,17 +457,24 @@ export class DiscordApp {
                 const command = this.#findCommand(itr);
                 const handler = command && this.#resolveChatHandler(command, itr);
                 const optionName = itr.options.getFocused(true).name;
-                const method = handler && Reflect.getMetadata(AUTOCOMPLETE_METHODS_KEY, handler)?.[optionName];
+                const method = handler && getMetadata(AUTOCOMPLETE_METHODS_KEY, handler)?.[optionName];
                 if (!handler || method === undefined) { await itr.respond([]); return; }
-                const choices = await this.#execute(handler, itr, true, {}, command ? [command] : [], method, false);
+                scope = command ? [command, handler] : [handler];
+                const choices = await this.#execute(handler, itr, {}, command ? [command] : [], method, false);
                 if (!itr.responded) await itr.respond(choices ?? []);
             } else if (itr.isChatInputCommand()) {
                 const command = this.#findCommand(itr);
                 const handler = command && this.#resolveChatHandler(command, itr);
-                if (handler) await this.#execute(handler, itr, false, {}, command ? [command] : []);
+                if (handler) {
+                    scope = command ? [command, handler] : [handler];
+                    await this.#execute(handler, itr, {}, command ? [command] : []);
+                }
             } else if (itr.isContextMenuCommand()) {
                 const handler = this.#findCommand(itr);
-                if (handler) await this.#execute(handler, itr, true);
+                if (handler) {
+                    scope = [handler];
+                    await this.#execute(handler, itr);
+                }
             } else {
                 let type: InteractionType;
                 if (itr.isButton()) type = InteractionType.BUTTON;
@@ -416,10 +482,13 @@ export class DiscordApp {
                 else if (itr.isModalSubmit()) type = InteractionType.MODAL_SUBMIT;
                 else return;
                 const match = this.#matchComponent(type, itr.customId);
-                if (match) await this.#execute(match.handler, itr, type !== InteractionType.MODAL_SUBMIT, match.parameters);
+                if (match) {
+                    scope = [match.handler];
+                    await this.#execute(match.handler, itr, match.parameters);
+                }
             }
         } catch (error) {
-            await this.#reportError(error, itr);
+            await this.#reportError(error, itr, scope);
             try {
                 if (itr.isAutocomplete() && !itr.responded) await itr.respond([]);
                 else if (itr.isRepliable() && !itr.replied) {
@@ -431,25 +500,24 @@ export class DiscordApp {
     }
 
     #logError(error: unknown): void {
-        this.#module.logger.error(error instanceof Error ? error.stack ?? error.message : String(error));
+        this.#module.logger.error(describeError(error));
     }
 
-    async #reportError(error: unknown, interaction?: Interaction): Promise<void> {
+    async #reportError(error: unknown, interaction?: Interaction, handlers: Handler[] = [], owner?: PluginEntry): Promise<void> {
         this.#logError(error);
-        for (const plugin of this.#initializedPlugins) {
-            try { await plugin.onError?.(error, { ...this.#pluginContext(), interaction }); }
-            catch (pluginError) { this.#logError(pluginError); }
-        }
+        await this.#plugins.error(error, interaction, handlers, owner);
     }
 
-    #registerEvents(instance: any, constructor: Handler): void {
-        const events = (Reflect.getMetadata(INTERNAL_EVENTS_KEY, constructor) ?? []) as DiscordModuleEvents[];
+    /** Binds `@EventHandler` methods of an instance; `owner` receives their errors and must be enabled for them to run. */
+    #registerEvents(instance: any, constructor: Handler, owner?: PluginEntry): void {
+        const events = (getMetadata(INTERNAL_EVENTS_KEY, constructor) ?? []) as DiscordModuleEvents[];
+        const uses = this.#usedClasses(constructor);
         for (const event of events) {
-            if (typeof instance[event.methodName] !== "function") throw new TypeError(constructor.name + ": invalid event method " + event.methodName);
+            if (typeof instance[event.methodName] !== "function") throw new TypeError(constructor.name + ": invalid event method " + String(event.methodName));
             const listener = (...args: any[]) => {
-                if (this.#stopped) return;
-                try { this.#track(Promise.resolve(instance[event.methodName](...args)).catch(error => this.#reportError(error))); }
-                catch (error) { this.#track(this.#reportError(error)); }
+                if (this.#stopped || (owner && owner.state !== "enabled") || this.#plugins.blocked([], uses)) return;
+                try { this.#track(Promise.resolve(instance[event.methodName](...args)).catch(error => this.#reportError(error, undefined, [], owner))); }
+                catch (error) { this.#track(this.#reportError(error, undefined, [], owner)); }
             };
             this.#client.on(event.eventName, listener);
             this.#eventBindings.push({ event: event.eventName, listener });
@@ -457,76 +525,140 @@ export class DiscordApp {
     }
 
     #init(): void {
-        const options = Reflect.getMetadata(DICSORD_MODULE_OPTIONS_KEY, this.#moduleFunction) as ModuleOptions | undefined;
+        const options = getMetadata(DICSORD_MODULE_OPTIONS_KEY, this.#moduleFunction) as ModuleOptions | undefined;
         if (!options) throw new TypeError(this.#moduleFunction.name + ": missing @DiscordModule decorator.");
         if (options.test?.enable && !options.test.guild) throw new TypeError("Test mode requires a guild ID.");
         this.#moduleOptions = options;
-        this.#commands = [...(options.commands ?? [])];
-        const components: Handler[] = [...(options.components ?? [])];
-        const eventModules: Handler[] = [];
-        const listeners: Handler[] = [...(options.listeners ?? [])];
-        for (const module of options.imports) {
-            switch (Reflect.getMetadata(MODULE_TYPE_KEY, module)) {
-                case ModuleType.COMMAND: this.#commands.push(...(Reflect.getMetadata(COMMAND_MODULE_COMMANDS_KEY, module) ?? [])); break;
-                case ModuleType.MESSAGE_COMPONENT: components.push(...(Reflect.getMetadata(MESSAGE_COMPONENT_MODULE_COMPONENTS_KEY, module) ?? [])); break;
-                case ModuleType.EVENT:
-                    eventModules.push(module);
-                    listeners.push(...(Reflect.getMetadata(EVENT_MODULE_LISTENERS_KEY, module) ?? []));
-                    break;
-                default: throw new TypeError(module.name + ": invalid imported module.");
+        this.#plugins = new PluginRuntime({
+            logger: this.#appOptions.logger!,
+            timeout: this.#appOptions.pluginTimeout ?? 0,
+            context: () => this.#pluginContext(),
+            initialize: () => this.initialize()
+        });
+        this.#commands = [];
+        const components: Handler[] = [];
+        const eventModules: { module: Handler, owner?: PluginSlot }[] = [];
+        const listeners: { listener: Handler, owner?: PluginSlot }[] = [];
+        const supportSources: { source: SupportSource, owner?: PluginSlot }[] = [];
+        // What a plugin owns is recorded on its slot, so its hooks can be scoped to those handlers.
+        const gather = (source: { imports?: Handler[], commands?: Handler[], components?: Handler[], listeners?: Handler[], supports?: SupportSource[] }, owner?: PluginSlot): void => {
+            for (const command of source.commands ?? []) { this.#commands.push(command); owner?.owned.add(command); }
+            for (const component of source.components ?? []) { components.push(component); owner?.owned.add(component); }
+            for (const listener of source.listeners ?? []) listeners.push({ listener, owner });
+            for (const support of source.supports ?? []) supportSources.push({ source: support, owner });
+            for (const module of source.imports ?? []) {
+                switch (getMetadata(MODULE_TYPE_KEY, module)) {
+                    case ModuleType.COMMAND: gather({ commands: getMetadata(COMMAND_MODULE_COMMANDS_KEY, module) }, owner); break;
+                    case ModuleType.MESSAGE_COMPONENT: gather({ components: getMetadata(MESSAGE_COMPONENT_MODULE_COMPONENTS_KEY, module) }, owner); break;
+                    case ModuleType.EVENT:
+                        eventModules.push({ module, owner });
+                        gather({ listeners: getMetadata(EVENT_MODULE_LISTENERS_KEY, module) }, owner);
+                        break;
+                    default: throw new TypeError(module.name + ": invalid imported module.");
+                }
             }
+        };
+        gather(options);
+        const slots: PluginSlot[] = [];
+        const declared = new Set<Handler>();
+        for (const source of this.#appOptions.plugins ?? []) {
+            const constructor: Function = typeof source === "function" ? source : source.constructor;
+            const config = getMetadata(PLUGIN_MODULE_OPTIONS_KEY, constructor) as PluginModuleOptions | undefined;
+            // Without @PluginModule a plugin owns nothing, so it observes the whole application.
+            const slot: PluginSlot = { source, constructor, global: !config || config.scope === "global", owned: new Set() };
+            if (config) {
+                if (declared.has(constructor as Handler)) throw new TypeError("Duplicate plugin: " + constructor.name);
+                declared.add(constructor as Handler);
+                gather(config, slot);
+            }
+            slots.push(slot);
         }
         for (const command of this.#commands) this.#registerCommand(command);
         for (const component of components) this.#registerComponent(component);
         this.getCommandManifest();
-        const { token: _token, imports: _imports, commands: _commands, components: _components, listeners: _listeners, test: _test, disableCache, ...clientOptions } = options;
+        const { token: _token, imports: _imports, commands: _commands, components: _components, listeners: _listeners, supports: _supports, test: _test, disableCache, ...clientOptions } = options;
         if (disableCache) {
             if (clientOptions.makeCache) throw new TypeError("Use either disableCache or makeCache, not both.");
             clientOptions.makeCache = createUncachedFactory();
         }
         this.#client = new Client(clientOptions);
         this.#module = new this.#moduleFunction(this.#client, this.#appOptions.logger!);
+        const logger = this.#appOptions.logger!;
+        // Supports are created first, so each plugin knows which ones it provides.
+        const supports = supportSources.map(({ source, owner }) => {
+            if (typeof source !== "function" && (typeof source !== "object" || source === null)) throw new TypeError("Supports must be classes or objects.");
+            const instance = (typeof source === "function" ? new (source as Handler)(this.#client, logger) : source) as object;
+            if (instance instanceof Plugin) throw new TypeError(instance.constructor.name + ": register plugins through the plugins option, not supports.");
+            return { instance, owner };
+        });
+        supports.forEach(({ instance }, index) => {
+            if (instance.constructor !== Object && supports.slice(0, index).some(other => other.instance.constructor === instance.constructor)) throw new TypeError("Duplicate support: " + instance.constructor.name);
+        });
+        this.#supports = supports.map(({ instance }) => instance);
+        const registeredSupports = [...this.#supports];
+        // Registration returns one entry per slot, in the order given. A plugin that @Use-s another depends on it.
+        const pluginEntries = this.#plugins.register(slots.map(slot => ({
+            plugin: typeof slot.source === "function" ? new slot.source(this.#client, logger) : slot.source,
+            global: slot.global,
+            owned: slot.owned,
+            supports: supports.filter(({ owner }) => owner === slot).map(({ instance }) => instance),
+            uses: this.#usedClasses(slot.constructor)
+        })));
+        const entries = new Map<PluginSlot, PluginEntry>(slots.map((slot, index) => [slot, pluginEntries[index]]));
+        // Every plugin is registered, so @Use can be checked and injected before any hook or event handler runs.
+        for (const handler of this.#validatedHandlers) this.#validateUses(handler, true);
+        const constructed = [this.#moduleFunction, ...slots.map(slot => slot.constructor), ...registeredSupports.map(support => support.constructor), ...eventModules.map(({ module }) => module), ...listeners.map(({ listener }) => listener)];
+        for (const constructor of constructed) this.#validateUses(constructor, false);
+        this.#injectUses(this.#module, this.#moduleFunction);
+        for (const entry of pluginEntries) this.#injectUses(entry.plugin, entry.plugin.constructor);
+        for (const support of registeredSupports) this.#injectUses(support, support.constructor);
+        const create = (constructor: Handler) => {
+            const instance = new constructor(this.#client, logger);
+            this.#injectUses(instance, constructor);
+            return instance;
+        };
         this.#registerEvents(this.#module, this.#moduleFunction);
-        for (const module of eventModules) this.#registerEvents(new module(this.#client, this.#appOptions.logger!), module);
-        for (const listener of listeners) this.#registerEvents(new listener(this.#client, this.#appOptions.logger!), listener);
+        for (const entry of pluginEntries) this.#registerEvents(entry.plugin, entry.plugin.constructor as Handler, entry);
+        for (const { module, owner } of eventModules) this.#registerEvents(create(module), module, owner && entries.get(owner));
+        for (const { listener, owner } of listeners) this.#registerEvents(create(listener), listener, owner && entries.get(owner));
         this.#client.on("interactionCreate", this.#interactionListener);
     }
 
     #registerCommand(command: Handler): void {
-        const type = Reflect.getMetadata(INTERACTION_TYPE_KEY, command);
+        const type = getMetadata(INTERACTION_TYPE_KEY, command);
         if (type !== InteractionType.CHAT_INPUT_COMMAND && type !== InteractionType.CONTEXT_MENU_COMMAND) throw new TypeError(command.name + ": missing command decorator.");
-        const name = Reflect.getMetadata(COMMAND_NAME_KEY, command);
-        const guild = Reflect.getMetadata(COMMAND_PRIVATE_KEY, command) ? Reflect.getMetadata(COMMAND_PRIVATE_GUILD_KEY, command) : "global";
+        const name = getMetadata(COMMAND_NAME_KEY, command);
+        const guild = getMetadata(COMMAND_PRIVATE_KEY, command) ? getMetadata(COMMAND_PRIVATE_GUILD_KEY, command) : "global";
         if (!guild) throw new TypeError(command.name + ": private command requires a guild ID.");
-        const contextType = type === InteractionType.CONTEXT_MENU_COMMAND ? Reflect.getMetadata(CONTEXT_MENU_TYPE_KEY, command) : 0;
+        const contextType = type === InteractionType.CONTEXT_MENU_COMMAND ? getMetadata(CONTEXT_MENU_TYPE_KEY, command) : 0;
         const key = this.#commandKey(type, name, guild, contextType);
         if (this.#commandRegistry.has(key)) throw new TypeError("Duplicate command: " + name + " in " + guild);
         const children = [
-            ...(Reflect.getMetadata(COMMAND_SUBCOMMANDS_KEY, command) ?? []),
-            ...Object.values(Reflect.getMetadata(COMMAND_SUBCOMMAND_GROUPS_KEY, command) ?? {}).flat()
+            ...(getMetadata(COMMAND_SUBCOMMANDS_KEY, command) ?? []),
+            ...Object.values(getMetadata(COMMAND_SUBCOMMAND_GROUPS_KEY, command) ?? {}).flat()
         ] as Handler[];
         if (children.length === 0) this.#validateHandler(command);
         else for (const child of children) this.#validateHandler(child);
-        if (type === InteractionType.CHAT_INPUT_COMMAND) this.#mapSlashCommand(name, Reflect.getMetadata(COMMAND_DESCRIPTION_KEY, command), Reflect.getMetadata(COMMAND_OPTIONS_KEY, command));
+        if (type === InteractionType.CHAT_INPUT_COMMAND) this.#mapSlashCommand(name, getMetadata(COMMAND_DESCRIPTION_KEY, command), getMetadata(COMMAND_OPTIONS_KEY, command));
         else this.#mapContextMenuCommand(name, contextType);
         this.#commandRegistry.set(key, command);
     }
 
     #registerComponent(component: Handler): void {
-        const type = Reflect.getMetadata(INTERACTION_TYPE_KEY, component);
+        const type = getMetadata(INTERACTION_TYPE_KEY, component);
         const keys = new Map([
             [InteractionType.BUTTON, BUTTON_OPTIONS_KEY],
             [InteractionType.SELECT_MENU, SELECT_MENU_OPTIONS_KEY],
             [InteractionType.MODAL_SUBMIT, MODAL_OPTIONS_KEY]
         ]);
         const metadataKey = keys.get(type);
-        const options = metadataKey && Reflect.getMetadata(metadataKey, component);
+        const options = metadataKey && getMetadata(metadataKey, component);
         if (!options) throw new TypeError(component.name + ": missing component decorator.");
         // Link and premium buttons are rendered by Discord and have no interaction handler.
         if (type === InteractionType.BUTTON && options.customId === undefined) return;
         if (typeof options.customId !== "string" || options.customId.length === 0 || options.customId.length > 100) throw new TypeError(component.name + ": custom ID must contain 1-100 characters.");
         this.#validateHandler(component);
-        const pattern = Reflect.getMetadata(CUSTOM_ID_PATTERN_KEY, component);
+        const pattern = getMetadata(CUSTOM_ID_PATTERN_KEY, component);
         if (pattern !== undefined) {
             const route = compileCustomId(pattern);
             const routes = this.#componentPatterns.get(type) ?? [];
@@ -541,48 +673,31 @@ export class DiscordApp {
     }
 
     #validateHandler(handler: Handler): void {
-        const method = Reflect.getMetadata(INTERACTION_RUN_METHOD_KEY, handler);
+        this.#validatedHandlers.push(handler);
+        const method = getMetadata(INTERACTION_RUN_METHOD_KEY, handler);
         if (method === undefined || typeof handler.prototype[method] !== "function") throw new TypeError(handler.name + ": missing or invalid @Run method.");
-        const indexes = new Set<number>();
-        const interactionIndex = Reflect.getMetadata(INTERACTION_PARAMETER_INDEX_KEY, handler);
-        const addIndex = (index: number) => {
-            if (!Number.isInteger(index) || index < 0 || indexes.has(index)) throw new TypeError(handler.name + ": duplicate or invalid injection index " + index);
-            indexes.add(index);
-        };
-        if (interactionIndex !== undefined) addIndex(interactionIndex);
-        const contextIndex = Reflect.getMetadata(COMMAND_CONTEXT_PARAMETER_INDEX_KEY, handler);
-        if (contextIndex !== undefined) {
-            addIndex(contextIndex);
-            if (Reflect.getMetadata(INTERACTION_TYPE_KEY, handler) !== InteractionType.CHAT_INPUT_COMMAND) throw new TypeError(handler.name + ": @Context requires a slash command.");
-        }
-        const customIdParameters = Reflect.getMetadata(CUSTOM_ID_PARAMETER_INDEX_KEY, handler) ?? [];
-        const pattern = Reflect.getMetadata(CUSTOM_ID_PATTERN_KEY, handler);
-        const names = pattern === undefined ? [] : compileCustomId(pattern).names;
-        for (const parameter of customIdParameters) {
-            addIndex(parameter.index);
-            if (!names.includes(parameter.name)) throw new TypeError(handler.name + ": unknown custom ID parameter " + parameter.name);
-        }
-        const options = (Reflect.getMetadata(OPTIONS_PARAMETER_INDEX_KEY, handler) ?? []) as OptionsIndex[];
-        const definitions = Reflect.getMetadata(COMMAND_OPTIONS_KEY, handler) ?? [];
-        for (const option of options) {
-            addIndex(option.index);
-            const definition = definitions.find((definition: any) => definition.name === option.name);
-            if (!definition) throw new TypeError(handler.name + ": unknown option injection " + option.name);
-            const optionTypes: Record<string, number> = {
-                getString: 3, getInteger: 4, getBoolean: 5, getUser: 6,
-                getChannel: 7, getRole: 8, getMentionable: 9, getNumber: 10, getAttachment: 11
-            };
-            if (definition.toJSON().type !== optionTypes[option.getMethod]) throw new TypeError(handler.name + ": option injection type mismatch for " + option.name);
-        }
-        const autocomplete = Reflect.getMetadata(AUTOCOMPLETE_METHODS_KEY, handler) ?? {};
+        const definitions = getMetadata(COMMAND_OPTIONS_KEY, handler) ?? [];
+        const autocomplete = (getMetadata(AUTOCOMPLETE_METHODS_KEY, handler) ?? {}) as Record<string, string | symbol>;
         for (const definition of definitions) {
             if (definition.autocomplete && autocomplete[definition.name] === undefined) throw new TypeError(handler.name + ": missing @Autocomplete for " + definition.name);
         }
         for (const [name, autocompleteMethod] of Object.entries(autocomplete)) {
-            if (!definitions.some((definition: any) => definition.name === name && definition.autocomplete) || typeof handler.prototype[autocompleteMethod as string] !== "function") throw new TypeError(handler.name + ": invalid autocomplete handler " + name);
+            if (!definitions.some((definition: any) => definition.name === name && definition.autocomplete) || typeof handler.prototype[autocompleteMethod] !== "function") throw new TypeError(handler.name + ": invalid autocomplete handler " + name);
         }
-        const fields = this.#modalFields(handler);
-        const components = (Reflect.getMetadata(MODAL_COMPONENTS_KEY, handler) ?? []) as ModalComponentData[];
+        this.#validateInjections(handler);
+    }
+
+    #validateInjections(handler: Handler): void {
+        const properties = (getMetadata(INJECTION_PROPERTIES_KEY, handler) ?? []) as PropertyInjection[];
+        const type = getMetadata(INTERACTION_TYPE_KEY, handler);
+        const pattern = getMetadata(CUSTOM_ID_PATTERN_KEY, handler);
+        const names = pattern === undefined ? [] : compileCustomId(pattern).names;
+        for (const property of properties) {
+            if (property.kind === "context" && type !== InteractionType.CHAT_INPUT_COMMAND) throw new TypeError(handler.name + ": @Context requires a slash command.");
+            if (property.kind === "option" && type !== InteractionType.CHAT_INPUT_COMMAND) throw new TypeError(handler.name + ": option properties require a slash command.");
+            if (property.kind === "custom_id" && !names.includes(property.name)) throw new TypeError(handler.name + ": unknown custom ID parameter " + property.name);
+        }
+        const components = (getMetadata(MODAL_COMPONENTS_KEY, handler) ?? []) as ModalComponentData[];
         const fieldIds = new Set<string>();
         for (const component of components) {
             if (component.outerType !== "label") continue;
@@ -590,8 +705,8 @@ export class DiscordApp {
             if (id && fieldIds.has(id)) throw new TypeError(handler.name + ": duplicate modal field " + id);
             if (id) fieldIds.add(id);
         }
-        for (const field of fields) {
-            addIndex(field.index);
+        for (const field of properties) {
+            if (field.kind !== "modal_field") continue;
             const component = components.find(c => c.outerType === "label" && c.component.data.component?.data.custom_id === field.customId) as ModalLabelComponentData | undefined;
             const expected = field.type === "select_menu" ? component?.innerType.endsWith("_select") : component?.innerType === field.type;
             if (!expected) throw new TypeError(handler.name + ": invalid modal field injection " + field.customId);
