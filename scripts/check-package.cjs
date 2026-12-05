@@ -41,7 +41,9 @@ class Main extends BaseDiscordModule {
 async function check() {
     const app = DiscordApp.create(Main);
     try {
-        assert.deepEqual(app.getCommandManifest().global[0].options?.map(option => option.name), ["text"]);
+        const [echo] = app.getCommandManifest().global;
+        assert.ok(echo && "options" in echo);
+        assert.deepEqual(echo.options?.map(option => option.name), ["text"]);
         await app.initialize();
         client.emit("warn", "warning");
         client.emit("interactionCreate", {

@@ -3,7 +3,7 @@ import { CommandContext } from "huruhuru";
 import { describe, expect, it, vi } from "vitest";
 import { AttachmentOption, Autocomplete, BooleanOption, ChannelOption, CheckboxFieldInjection, CheckboxGroupFieldInjection, Command, Context, FileUploadFieldInjection, IntegerOption, IntegerOptionWithChoices, Interaction, MentionableOption, Modal, ModalLabel, ModalLabelComponent, NumberOption, NumberOptionWithChoices, RadioGroupFieldInjection, RoleOption, Run, SelectMenuFieldInjection, StringOption, StringOptionWithChoices, TextInputFieldInjection, UserOption } from "../src";
 import type { InjectionDecorator } from "../src/structures/decorators/InjectionMetadata";
-import { createApp, interaction, resolveOptions } from "./helpers";
+import { commandOptions, createApp, interaction, resolveOptions } from "./helpers";
 
 const option = { description: "Value" };
 const optionCases = [
@@ -42,7 +42,7 @@ describe("property injections with standard decorators", () => {
             @Run run() { seen(this.value); }
         }
         const { app, client } = createApp([Example]);
-        expect(app.getCommandManifest().global[0].options).toEqual([expect.objectContaining({ name: "value", type, description: "Value" })]);
+        expect(commandOptions(app.getCommandManifest().global[0])).toEqual([expect.objectContaining({ name: "value", type, description: "Value" })]);
         const options = {
             getSubcommandGroup: () => null,
             getSubcommand: () => null,
@@ -128,7 +128,7 @@ describe("property injections with standard decorators", () => {
             @Run async run() { await Promise.resolve(); seen.push({ instance: this, value: this.displayName }); }
         }
         const { app, client } = createApp([Example]);
-        expect(app.getCommandManifest().global[0].options).toEqual([expect.objectContaining({ name: "display-name" })]);
+        expect(commandOptions(app.getCommandManifest().global[0])).toEqual([expect.objectContaining({ name: "display-name" })]);
         for (const value of ["first", "second"]) client.emit("interactionCreate", interaction("chat", {
             commandName: "names", options: resolveOptions(client, [{ name: "display-name", type: 3, value }])
         }));
@@ -157,10 +157,10 @@ describe("property injections with standard decorators", () => {
         }
         const { app, client } = createApp([Parent, Inherited, Child, Raw]);
         const manifest = app.getCommandManifest().global;
-        expect(manifest[0].options).toEqual([expect.objectContaining({ name: "value", type: 3 })]);
-        expect(manifest[1].options).toEqual([expect.objectContaining({ name: "value", type: 3 })]);
-        expect(manifest[2].options).toEqual([expect.objectContaining({ name: "value", type: 4 })]);
-        expect(manifest[3].options).toEqual([]);
+        expect(commandOptions(manifest[0])).toEqual([expect.objectContaining({ name: "value", type: 3 })]);
+        expect(commandOptions(manifest[1])).toEqual([expect.objectContaining({ name: "value", type: 3 })]);
+        expect(commandOptions(manifest[2])).toEqual([expect.objectContaining({ name: "value", type: 4 })]);
+        expect(commandOptions(manifest[3])).toEqual([]);
         for (const commandName of ["parent", "inherited"]) client.emit("interactionCreate", interaction("chat", {
             commandName, options: resolveOptions(client, [{ name: "value", type: 3, value: "chosen" }])
         }));

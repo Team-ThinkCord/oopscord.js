@@ -1,7 +1,13 @@
 import { ButtonStyle, Client, CommandInteractionOptionResolver } from "discord.js";
+import type { RESTPostAPIApplicationCommandsJSONBody } from "discord-api-types/v10";
 import { vi } from "vitest";
 import { BaseDiscordModule, Button, Command, CommandModule, DiscordApp, DiscordModule, MessageComponentModule, Run } from "../src";
 import { classDecorator } from "../src/structures/decorators/Metadata";
+
+// Reads a manifest entry's options; only chat input commands declare them.
+export function commandOptions(command: RESTPostAPIApplicationCommandsJSONBody | undefined) {
+    return command && "options" in command ? command.options : undefined;
+}
 
 // Applies routed-method decorators programmatically using a standard context.
 export function decorateMethod(constructor: any, name: string | symbol, decorator: (value: any, context: ClassMethodDecoratorContext<any, any>) => void): void {
