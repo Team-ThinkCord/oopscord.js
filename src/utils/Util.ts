@@ -7,16 +7,28 @@ export class Util {
     }
 
     static mergeDefault<T extends { [key: PropertyKey]: any }>(def: T, given: Partial<T>): T {
-        if (!given) return def;
-
-        for (const key in def) {
-            if (!Object.hasOwn(given, key) || given[key] === undefined) {
-                given[key] = def[key];
-            } else if (given[key] === Object(given[key])) {
-                given[key] = this.mergeDefault(def[key], given[key]);
+        const result = { ...def };
+        for (const key of new Set([...Object.keys(def), ...Object.keys(given ?? {})])) {
+            const value = given?.[key] === undefined ? def[key] : given[key];
+            if (Array.isArray(value)) {
+                (result as Record<string, unknown>)[key] = value.map(item => this.clone(item));
+            } else if (this.isPlainObject(value)) {
+                (result as Record<string, unknown>)[key] = this.mergeDefault(this.isPlainObject(def[key]) ? def[key] : {}, value);
+            } else {
+                (result as Record<string, unknown>)[key] = value;
             }
         }
+        return result;
+    }
 
-        return given as T;
+    private static isPlainObject(value: unknown): value is Record<string, any> {
+        return value !== null && typeof value === "object" &&
+            (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
+    }
+
+    private static clone(value: any): any {
+        if (Array.isArray(value)) return value.map(item => this.clone(item));
+        if (this.isPlainObject(value)) return this.mergeDefault({}, value);
+        return value;
     }
 }

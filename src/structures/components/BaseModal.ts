@@ -1,4 +1,5 @@
-import { ActionRowBuilder, CheckboxBuilder, CheckboxGroupBuilder, Interaction, LabelBuilder, ModalActionRowComponentBuilder, ModalBuilder, ModalSubmitFields, ModalSubmitInteraction, RadioGroupBuilder, RepliableInteraction, StringSelectMenuBuilder, TextDisplayBuilder, TextInputBuilder } from "discord.js";
+import { getMetadata } from "../decorators/Metadata";
+import { CheckboxBuilder, CheckboxGroupBuilder, ComponentType, LabelBuilder, MessageFlags, ModalBuilder, ModalSubmitFields, ModalSubmitInteraction, RadioGroupBuilder, RepliableInteraction, StringSelectMenuBuilder, TextDisplayBuilder, TextInputBuilder } from "discord.js";
 import { MODAL_COMPONENTS_KEY, MODAL_OPTIONS_KEY, ModalComponentBuilder, ModalComponentData, ModalOptions } from "..";
 import crypto from "node:crypto";
 import { Util } from "../../utils/Util";
@@ -17,8 +18,8 @@ export type ModalValueOverride = StringSelectValueOverride | TextInputValueOverr
  * 
  * @example
  * ```ts
- * import { ModalSubmitInteraction } from "discord.js";
- * import { Modal, BaseModal, Interaction, Run } from "oopscord.js";
+ * import { ModalSubmitInteraction, TextInputStyle } from "discord.js";
+ * import { Modal, ModalLabel, BaseModal, Interaction, Run, TextInputFieldInjection } from "oopscord.js";
  * 
  * ＠Modal({
  *     customId: "my_modal",
@@ -30,10 +31,12 @@ export type ModalValueOverride = StringSelectValueOverride | TextInputValueOverr
  *     component: { type: "text_input", customId: "my_text_input", style: TextInputStyle.Short, placeholder: "Enter something...", required: true }
  * })
  * class MyModal extends BaseModal {
- *     constructor(＠Interaction readonly interaction: ModalSubmitInteraction, ＠TextInputFieldInjection("my_text_input") readonly textInputValue: string) {
- *        super();
- *     }
- * 
+ *     ＠Interaction
+ *     interaction!: ModalSubmitInteraction;
+ *
+ *     ＠TextInputFieldInjection("my_text_input")
+ *     textInputValue!: string;
+ *
  *     ＠Run
  *     async run() {
  *         await this.interaction.reply(`You entered: ${this.textInputValue}`);
@@ -42,178 +45,79 @@ export type ModalValueOverride = StringSelectValueOverride | TextInputValueOverr
  * ```
  */
 export class BaseModal {
-    private static modal: ModalBuilder | null = null;
-    private static options: ModalOptions;
-    private static components: ModalComponentData[] = [];
-
-    /** Returns a new {@link ModalBuilder} that was created from the modal options and components. */
-    static getModal() {
-        if (this.modal) return ModalBuilder.from(this.modal.toJSON());
-
-        const options = Reflect.getMetadata(MODAL_OPTIONS_KEY, this) as ModalOptions;
-        const components = Reflect.getMetadata(MODAL_COMPONENTS_KEY, this) as ModalComponentData[] ?? [];
-
-        if (!options || !components) throw new TypeError("Failed to get the modal.");
-
-        // Reverse the components because they are added to the modal in reverse order due to the way the decorators work.
-        const reversedComponents = [ ...components ].reverse();
-
-        this.options = options;
-        this.components = [ ... reversedComponents ];
-
-        this.modal = create(options, reversedComponents.map(c => c.component));
-
-        return ModalBuilder.from(this.modal.toJSON());
+    /** Creates an independent builder from the decorated template. */
+    static getModal(): ModalBuilder {
+        const options = getMetadata(MODAL_OPTIONS_KEY, this) as ModalOptions | undefined;
+        const components = [...(getMetadata(MODAL_COMPONENTS_KEY, this) as ModalComponentData[] ?? [])].reverse();
+        if (!options) throw new TypeError("Failed to get the modal options.");
+        return ModalBuilder.from(create(options, components.map(c => c.component)).toJSON());
     }
 
-    /**
-     * Returns a new {@link ModalBuilder} with the specified options and component values merged with the default options and components defined in the class.
-     * 
-     * @param options The options to merge with the default options.
-     * @param values The component values to merge with the default components. The `customId` property is used to match the values with the correct components, and the `type` property is used to determine which type of component the value is for.
-     */
-    static override(options: Partial<ModalOptions> = {}, ...values: ModalValueOverride[]) {
-        const currentOptions = this.options ?? Reflect.getMetadata(MODAL_OPTIONS_KEY, this) as ModalOptions;
-        const currentComponents = this.components.length > 0 ? this.components : (Reflect.getMetadata(MODAL_COMPONENTS_KEY, this) as ModalComponentData[])?.reverse();
-
-        if (!currentOptions) throw new TypeError("Failed to get the modal options.");
-
-        const newOptions = Util.mergeDefault(currentOptions, options);
-        const newComponents = currentComponents.map(c => {
-            const { customId, component } = c;
-
-            if (component instanceof LabelBuilder) {
-                const updatedComponent = new LabelBuilder(component.toJSON());
-
-                const matchingLabelValue = values.find(v => v.customId === customId && v.type === 'label') as LabelValueOverride;
-
-                if (matchingLabelValue) {
-                    if (matchingLabelValue.label) updatedComponent.setLabel(matchingLabelValue.label);
-                    if (matchingLabelValue.description) updatedComponent.setDescription(matchingLabelValue.description);
-                }
-
-                if (component.data.component instanceof TextInputBuilder) {
-                    const matchingTextInputValue = values.find(v => v.customId === component.data.component!.data.custom_id && v.type === 'text_input') as TextInputValueOverride;
-
-                    if (matchingTextInputValue) {
-                        if ("value" in component.data.component.data) {
-                            const updatedTextInput = TextInputBuilder.from(component.data.component.toJSON());
-
-                            updatedTextInput.setValue(matchingTextInputValue.value);
-
-                            updatedComponent.setTextInputComponent(updatedTextInput);
-                        }
-                    }
-                } else if (component.data.component instanceof StringSelectMenuBuilder) {
-                    const matchingStringSelectValue = values.find(v => v.customId === component.data.component!.data.custom_id && v.type === 'string_select') as StringSelectValueOverride;
-
-                    if (matchingStringSelectValue) {
-                        const updatedComponent = StringSelectMenuBuilder.from(component.data.component.toJSON());
-
-                        updatedComponent.setOptions(matchingStringSelectValue.options);
-
-                        component.setStringSelectMenuComponent(updatedComponent);
-                    }
-                } else if (component.data.component instanceof RadioGroupBuilder) {
-                    const matchingRadioGroupValue = values.find(v => v.customId === component.data.component!.data.custom_id && v.type === 'radio_group') as RadioGroupValueOverride;
-
-                    if (matchingRadioGroupValue) {
-                        const updatedComponent = new RadioGroupBuilder(component.data.component.toJSON());
-
-                        if ("required" in matchingRadioGroupValue) updatedComponent.setRequired(matchingRadioGroupValue.required!);
-
-                        updatedComponent.setOptions(matchingRadioGroupValue.options);
-
-                        component.setRadioGroupComponent(updatedComponent);
-                    }
-                } else if (component.data.component instanceof CheckboxGroupBuilder) {
-                    const matchingCheckboxGroupValue = values.find(v => v.customId === component.data.component!.data.custom_id && v.type === 'checkbox_group') as CheckboxGroupValueOverride;
-
-                    if (matchingCheckboxGroupValue) {
-                        const updatedComponent = new CheckboxGroupBuilder(component.data.component.toJSON());
-
-                        if (typeof matchingCheckboxGroupValue.minValues == "number") updatedComponent.setMinValues(matchingCheckboxGroupValue.minValues);
-                        if (typeof matchingCheckboxGroupValue.maxValues == "number") updatedComponent.setMaxValues(matchingCheckboxGroupValue.maxValues);
-                        if ("required" in matchingCheckboxGroupValue) updatedComponent.setRequired(matchingCheckboxGroupValue.required!);
-
-                        updatedComponent.setOptions(matchingCheckboxGroupValue.options);
-
-                        component.setCheckboxGroupComponent(updatedComponent);
-                    }
-                } else if (component.data.component instanceof CheckboxBuilder) {
-                    const matchingCheckboxValue = values.find(v => v.customId === component.data.component!.data.custom_id && v.type === 'checkbox') as CheckboxValueOverride;
-
-                    if (matchingCheckboxValue) {
-                        const updatedComponent = new CheckboxBuilder(component.data.component.toJSON());
-
-                        if ("default" in matchingCheckboxValue) updatedComponent.setDefault(matchingCheckboxValue.default!);
-
-                        component.setCheckboxComponent(updatedComponent);
-                    }
-                }
-
-                return { customId, component: updatedComponent };
-            } else if (component instanceof TextDisplayBuilder) {
-                const updatedComponent = new TextDisplayBuilder(component.toJSON());
-
-                const matchingTextDisplayValue = values.find(v => v.customId === customId && v.type === 'text_display') as TextDisplayValueOverride;
-
-                if (matchingTextDisplayValue) {
-                    updatedComponent.setContent(matchingTextDisplayValue.content);
-                }
-
-                return { customId, component: updatedComponent };
+    /** Overrides a copy of the template; label IDs and inner field IDs are distinct. */
+    static override(options: Partial<ModalOptions> = {}, ...values: ModalValueOverride[]): ModalBuilder {
+        const defaults = getMetadata(MODAL_OPTIONS_KEY, this) as ModalOptions | undefined;
+        if (!defaults) throw new TypeError("Failed to get the modal options.");
+        const components = [...(getMetadata(MODAL_COMPONENTS_KEY, this) as ModalComponentData[] ?? [])].reverse();
+        const builders = components.map(({ customId, component }) => {
+            if (component instanceof TextDisplayBuilder) {
+                const copy = new TextDisplayBuilder(component.toJSON());
+                const value = values.find(v => v.type === "text_display" && v.customId === customId);
+                if (value?.type === "text_display") copy.setContent(value.content);
+                return copy;
             }
-
-            return { customId, component };
+            const copy = new LabelBuilder(component.toJSON());
+            const label = values.find(v => v.type === "label" && v.customId === customId);
+            if (label?.type === "label") {
+                if (label.label !== undefined) copy.setLabel(label.label);
+                if (label.description !== undefined) copy.setDescription(label.description);
+            }
+            const inner = copy.data.component;
+            if (!inner) return copy;
+            const value = values.find(v => v.type !== "label" && v.customId === inner.data.custom_id);
+            if (!value) return copy;
+            if (inner.data.type === ComponentType.TextInput && value.type === "text_input") {
+                (inner as TextInputBuilder).setValue(value.value);
+            } else if (inner.data.type === ComponentType.StringSelect && value.type === "string_select") {
+                (inner as StringSelectMenuBuilder).setOptions(value.options);
+            } else if (inner.data.type === ComponentType.RadioGroup && value.type === "radio_group") {
+                (inner as RadioGroupBuilder).setOptions(value.options);
+                if (value.required !== undefined) (inner as RadioGroupBuilder | CheckboxGroupBuilder).setRequired(value.required);
+            } else if (inner.data.type === ComponentType.CheckboxGroup && value.type === "checkbox_group") {
+                (inner as CheckboxGroupBuilder).setOptions(value.options);
+                if (value.minValues !== undefined) (inner as CheckboxGroupBuilder).setMinValues(value.minValues);
+                if (value.maxValues !== undefined) (inner as CheckboxGroupBuilder).setMaxValues(value.maxValues);
+                if (value.required !== undefined) (inner as RadioGroupBuilder | CheckboxGroupBuilder).setRequired(value.required);
+            } else if (inner.data.type === ComponentType.Checkbox && value.type === "checkbox") {
+                if (value.default !== undefined) (inner as CheckboxBuilder).setDefault(value.default);
+            }
+            return copy;
         });
-
-        const modal = create(newOptions, [ ...newComponents ].map(c => c.component));
-
-        return modal;
+        return create(Util.mergeDefault(defaults, options), builders);
     }
 
-    /**
-     * Shows modal to user and recieve the input.
-     * @param itr The interaction to show the modal to. Must be a command or button interaction.
-     * @returns The fields submitted by the user in the modal.
-     */
-    static getInput(itr: Exclude<RepliableInteraction, ModalSubmitInteraction>) {
-        return new Promise<ModalSubmitFields>((r, j) => {
-            if (itr.replied || itr.deferred) return j("Interaction already replied.");
-            
-            const id = crypto.createHash("md5")
-                .update(Math.floor(Math.random() * (99999999 - 10000000) + 10000000).toString())
-                .digest("hex");
-
-            itr.showModal(this.getModal().setCustomId(id));
-
-            let listener = async (itr: Interaction) => {
-                if (!itr.isModalSubmit() || itr.customId != id) return;
-                await itr.deferUpdate();
-
-                r(itr.fields);
-
-                itr.client.off("interactionCreate", listener);
-            }
-
-            itr.client.on("interactionCreate", listener);
-
-            setTimeout(() => {
-                itr.client.off("interactionCreate", listener);
-
-                j("Timed out")
-            }, 180 * 1000);
+    /** Shows a modal and collects input from the invoking user. Errors reject immediately. */
+    static async getInput(itr: Exclude<RepliableInteraction, ModalSubmitInteraction>, options: { time?: number } = {}): Promise<ModalSubmitFields> {
+        if (itr.replied || itr.deferred) throw new Error("Interaction already replied.");
+        const time = options.time ?? 180_000;
+        if (!Number.isFinite(time) || time <= 0) throw new RangeError("Modal timeout must be positive.");
+        const id = crypto.randomUUID();
+        await itr.showModal(this.getModal().setCustomId(id));
+        const submission = await itr.awaitModalSubmit({
+            filter: candidate => candidate.customId === id && candidate.user.id === itr.user.id,
+            time
         });
+        if (submission.isFromMessage()) {
+            await submission.deferUpdate();
+        } else {
+            await submission.deferReply({ flags: MessageFlags.Ephemeral });
+            await submission.deleteReply();
+        }
+        return submission.fields;
     }
 }
 
 function create(options: ModalOptions, components: ModalComponentBuilder[]) {
-        const modal = new ModalBuilder()
-            .setTitle(options.title)
-            .setCustomId(options.customId);
-
-        modal.components.push(...components);
-
-        return modal;
-    }
+    const modal = new ModalBuilder().setTitle(options.title).setCustomId(options.customId);
+    modal.components.push(...components);
+    return modal;
+}

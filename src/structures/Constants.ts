@@ -1,9 +1,8 @@
-import { SlashCommandAttachmentOption, SlashCommandBooleanOption, SlashCommandChannelOption, SlashCommandIntegerOption, SlashCommandMentionableOption, SlashCommandNumberOption, SlashCommandRoleOption, SlashCommandStringOption, SlashCommandUserOption } from "discord.js";
+import { SlashCommandAttachmentOption, SlashCommandBooleanOption, SlashCommandChannelOption, SlashCommandIntegerOption, SlashCommandMentionableOption, SlashCommandNumberOption, SlashCommandRoleOption, SlashCommandStringOption, SlashCommandSubcommandBuilder, SlashCommandSubcommandGroupBuilder, SlashCommandUserOption } from "discord.js";
 
 /** The type of all slash command options. */
 export type SlashCommandOptions =
     SlashCommandAttachmentOption |
-    SlashCommandBooleanOption |
     SlashCommandBooleanOption |
     SlashCommandChannelOption |
     SlashCommandIntegerOption | 
@@ -11,7 +10,9 @@ export type SlashCommandOptions =
     SlashCommandNumberOption |
     SlashCommandRoleOption |
     SlashCommandStringOption |
-    SlashCommandUserOption;
+    SlashCommandUserOption |
+    SlashCommandSubcommandBuilder |
+    SlashCommandSubcommandGroupBuilder;
 
 /** The interaction type enum. */
 export enum InteractionType {
