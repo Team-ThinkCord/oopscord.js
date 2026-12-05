@@ -110,7 +110,7 @@ Deployment replaces each target scope's complete command list. Test and private 
 
 Contexts are supported only for slash commands. During autocomplete, `@Context` receives `undefined`; declare that union on the property and use `@Interaction` for the autocomplete interaction. Buttons, select menus, modals, and context menus use `@Interaction` properties.
 
-`huruhuru` is a peer dependency, like `discord.js`: install `huruhuru@0.0.2`, currently published under its `dev` tag, in your application. Import its message and pagination helpers directly from `huruhuru`:
+oopscord.js depends on `huruhuru` 0.0.2, currently published under its `dev` tag, and installs it for you. When your application imports from `huruhuru`, install that same version so npm shares one copy with the library. Import its message and pagination helpers directly from `huruhuru`:
 
 ```ts
 import { createSimpleContainer, paginate } from "huruhuru";

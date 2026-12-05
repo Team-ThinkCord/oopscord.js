@@ -6,11 +6,11 @@
       "name": "oopscord.js",
       "dependencies": {
         "discord-api-types": "^0.38.40",
+        "huruhuru": "0.0.2",
       },
       "devDependencies": {
         "@types/node": "^20.19.35",
         "discord.js": "14.26.4",
-        "huruhuru": "0.0.2",
         "typedoc": "^0.28.19",
         "typescript": "^5.8.3",
         "vitest": "^4.0.18",
@@ -18,7 +18,6 @@
       },
       "peerDependencies": {
         "discord.js": "^14.26.4",
-        "huruhuru": "^0.0.2",
       },
     },
   },

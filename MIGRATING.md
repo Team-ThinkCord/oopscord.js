@@ -7,7 +7,7 @@ Your code will not compile against 0.1.0 until you complete the steps below. Mos
 ## Checklist
 
 1. [Update `tsconfig.json`](#1-tsconfigjson): remove `experimentalDecorators` and `emitDecoratorMetadata`.
-2. [Update dependencies](#2-dependencies): remove `reflect-metadata`, and install `discord.js` and `huruhuru` yourself.
+2. [Update dependencies](#2-dependencies): remove `reflect-metadata`, install `discord.js` yourself, and install `huruhuru` if your application imports from it.
 3. [Move constructor injections to properties](#3-constructor-injections-become-properties).
 4. [Merge option declarations with their injections](#4-command-options).
 5. [Review behavior changes](#5-behavior-changes), mainly in `login()` and startup validation.
@@ -40,11 +40,13 @@ oopscord.js reads its configuration from `Symbol.metadata`, which TypeScript fil
 
 ```sh
 npm uninstall reflect-metadata   # only if nothing else in your app uses it
-npm install discord.js@^14.26.4 huruhuru@0.0.2
+npm install discord.js@^14.26.4
+npm install huruhuru@0.0.2       # only if your app imports from huruhuru
 ```
 
 - **`reflect-metadata` is no longer used.** Remove `import "reflect-metadata"` unless another library needs it.
-- **`discord.js` and `huruhuru` are now peer dependencies.** 0.0.30 did not declare `discord.js` at all. Now it requires `discord.js` 14.26.4 or newer within major version 14. `huruhuru` provides the `CommandContext` behind the new `@Context` decorator; install it even if you do not use `@Context`, because the library imports it.
+- **`discord.js` is now a peer dependency.** 0.0.30 did not declare it at all. Now it requires `discord.js` 14.26.4 or newer within major version 14.
+- **`huruhuru` is a new dependency.** It provides the `CommandContext` behind the new `@Context` decorator, and oopscord.js installs it for you. If your application imports from `huruhuru`, for example to type a `@Context` property, install the same version, 0.0.2, so npm shares one copy with the library.
 - **Node.js 20.19 or newer is required.**
 
 ## 3. Constructor injections become properties
