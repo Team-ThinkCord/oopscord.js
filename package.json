@@ -30,7 +30,7 @@
   "homepage": "https://github.com/Team-ThinkCord/oopscord.js#readme",
   "private": false,
   "dependencies": {
-    "discord-api-types": "^0.38.40",
+    "discord-api-types": "^0.38.62",
     "huruhuru": "0.0.2"
   },
   "devDependencies": {
