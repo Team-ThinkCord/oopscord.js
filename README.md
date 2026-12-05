@@ -4,7 +4,7 @@ A TypeScript framework for Discord commands, events, buttons, select menus, and 
 
 ## Installation
 
-Requires Node.js 20.19 or newer and discord.js 14.26.4 or newer within major version 14. Upgrading from 0.0.x? See [MIGRATING.md](MIGRATING.md).
+Requires Node.js 20.19 or newer and discord.js 14.28.1 or newer within major version 14. Upgrading from 0.0.x? See [MIGRATING.md](MIGRATING.md).
 
 ```sh
 npm install oopscord.js discord.js huruhuru@0.0.2

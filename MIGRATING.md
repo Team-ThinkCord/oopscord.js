@@ -40,12 +40,12 @@ oopscord.js reads its configuration from `Symbol.metadata`, which TypeScript fil
 
 ```sh
 npm uninstall reflect-metadata   # only if nothing else in your app uses it
-npm install discord.js@^14.26.4
+npm install discord.js@^14.28.1
 npm install huruhuru@0.0.2       # only if your app imports from huruhuru
 ```
 
 - **`reflect-metadata` is no longer used.** Remove `import "reflect-metadata"` unless another library needs it.
-- **`discord.js` is now a peer dependency.** 0.0.30 did not declare it at all. Now it requires `discord.js` 14.26.4 or newer within major version 14.
+- **`discord.js` is now a peer dependency.** 0.0.30 did not declare it at all. Now it requires `discord.js` 14.28.1 or newer within major version 14.
 - **`huruhuru` is a new dependency.** It provides the `CommandContext` behind the new `@Context` decorator, and oopscord.js installs it for you. If your application imports from `huruhuru`, for example to type a `@Context` property, install the same version, 0.0.2, so npm shares one copy with the library.
 - **Node.js 20.19 or newer is required.**
 
